@@ -29,6 +29,7 @@ import {
   subscribeToAuthChanges,
   type AuthUserSummary,
 } from '../services/supabase/supabaseClient';
+import { migrateLocalHabits } from '../services/supabase/habitService';
 import { Shield, X, Lock } from 'lucide-react';
 import type {
   UserProfile,
@@ -135,9 +136,49 @@ export const App: React.FC = () => {
           const sub = await db.subjects.toArray();
           if (sub.length > 0) setSubjects(sub);
 
-          // Load habits
+          // Load habits from IndexedDB
           const hb = await db.habits.toArray();
-          if (hb.length > 0) setHabits(hb);
+
+          if (hb.length > 0 && isMounted) {
+            setHabits(hb);
+
+            // Migrate local habits when a Google user is authenticated
+            if (activeUser) {
+              try {
+                console.log('Starting habit migration...');
+
+                const cloudHabits = await migrateLocalHabits(hb);
+
+                if (!isMounted) return;
+
+                // Preserve existing local progress while adopting Supabase UUIDs
+                const mergedHabits = cloudHabits.map((cloudHabit) => {
+                  const localHabit = hb.find(
+                    (local) =>
+                      local.name.trim().toLowerCase() ===
+                      cloudHabit.name.trim().toLowerCase()
+                  );
+
+                  return {
+                    ...cloudHabit,
+                    streak: localHabit?.streak ?? cloudHabit.streak,
+                    isCompleted: localHabit?.isCompleted ?? cloudHabit.isCompleted,
+                  };
+                });
+
+                await db.habits.bulkPut(mergedHabits);
+
+                if (!isMounted) return;
+
+                setHabits(mergedHabits);
+
+                console.log('Habit migration completed successfully!');
+              } catch (error) {
+                console.error('Habit migration failed:', error);
+                // Keep the existing local habits if migration fails.
+              }
+            }
+          }
 
           // Load rewards
           const rw = await db.rewards.toArray();
