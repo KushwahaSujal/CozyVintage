@@ -17,14 +17,21 @@ import {
   Save,
   Play,
   LogOut,
+  Bell,
 } from 'lucide-react';
 import { sounds, type SoundStyle } from '../../services/audio/soundEffects';
 import { haptic } from '../../services/haptic/hapticFeedback';
+import {
+  notificationService,
+  type ReminderPreferences,
+} from '../../services/notification/notificationService';
+import { getTodayISTDate } from '../../utils/dateUtils';
 import { resizeImageToDataUrl } from '../../utils/imageUtils';
 import type { UserProfile, ChallengeCommitment } from '../../types';
 
 interface ProfilePageProps {
   user: UserProfile;
+  userId?: string;
   challenge: ChallengeCommitment;
   onUpdateUser: (updated: UserProfile) => void;
   onResetAllData: () => void;
@@ -36,6 +43,7 @@ interface ProfilePageProps {
 
 export const ProfilePage: React.FC<ProfilePageProps> = ({
   user,
+  userId,
   challenge,
   onUpdateUser,
   onResetAllData,
@@ -56,7 +64,67 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   );
   const [showResetConfirm, setShowResetConfirm] = useState<boolean>(false);
   const [installPromptEvent, setInstallPromptEvent] = useState<unknown>(null);
+  const [notifPermission, setNotifPermission] = useState<NotificationPermission | 'unsupported'>(
+    () => notificationService.getPermissionState()
+  );
+  const [reminderPrefs, setReminderPrefs] = useState<ReminderPreferences>(() =>
+    notificationService.getReminderPreferences(userId)
+  );
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleToggleMasterDeviceNotifications = async () => {
+    sounds.playClick();
+    haptic.light();
+
+    if (notifPermission === 'unsupported') {
+      alert('Your browser does not support device notifications.');
+      return;
+    }
+
+    const currentlyActive =
+      reminderPrefs.deviceNotificationsEnabled && notifPermission === 'granted';
+
+    if (currentlyActive) {
+      updateReminderPrefs({ deviceNotificationsEnabled: false });
+      return;
+    }
+
+    if (notifPermission !== 'granted') {
+      const granted = await notificationService.requestBrowserPermission();
+      const nextPerm = notificationService.getPermissionState();
+      setNotifPermission(nextPerm);
+      if (!granted) {
+        updateReminderPrefs({ deviceNotificationsEnabled: false });
+        alert(
+          'Notification permission was blocked or dismissed. You can enable it anytime in your browser site settings.'
+        );
+        return;
+      }
+    }
+
+    updateReminderPrefs({ deviceNotificationsEnabled: true });
+    await notificationService.sendDeviceNotification(
+      'Cozy Vintage Notifications Active',
+      'You will now receive water, incomplete task, and daily wisdom reminders on your device!'
+    );
+  };
+
+  const updateReminderPrefs = (patch: Partial<ReminderPreferences>) => {
+    sounds.playClick();
+    haptic.light();
+    const next = { ...reminderPrefs, ...patch };
+    setReminderPrefs(next);
+    if (userId) {
+      const todayIST = getTodayISTDate();
+      if (patch.tasksReminderTime !== undefined || patch.incompleteTasksEnabled === true) {
+        notificationService.clearReminderSentToday(userId, 'incomplete_tasks', todayIST);
+      }
+      if (patch.quoteReminderTime !== undefined || patch.quotesEnabled === true) {
+        notificationService.clearReminderSentToday(userId, 'daily_quote', todayIST);
+      }
+      notificationService.saveReminderPreferences(userId, next);
+    }
+  };
 
   // Check if PWA install prompt is available
   React.useEffect(() => {
@@ -508,6 +576,137 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
             {user.biometricLockEnabled ? 'ON' : 'OFF'}
           </button>
         </div>
+      </div>
+
+      {/* 3B. Device Notifications & Reminders Card */}
+      <div className="bg-cozy-parchment/60 dark:bg-darkSurface-card border border-cozy-gold/30 rounded-3xl p-4 shadow-cozy space-y-3">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center space-x-2">
+            <Bell size={17} className="text-cozy-gold" />
+            <div>
+              <h3 className="font-serif font-bold text-sm text-cozy-forest dark:text-cozy-ivory">
+                Device Reminders
+              </h3>
+              <div className="text-[10px] text-cozy-brown dark:text-darkSurface-textMuted">
+                {notifPermission === 'unsupported'
+                  ? 'Not supported on this browser'
+                  : notifPermission === 'denied'
+                  ? 'Blocked in browser site settings'
+                  : reminderPrefs.deviceNotificationsEnabled && notifPermission === 'granted'
+                  ? 'Receiving alerts on this device'
+                  : 'Off — enable to receive alerts on your device'}
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleToggleMasterDeviceNotifications}
+            disabled={notifPermission === 'unsupported'}
+            className={`px-3 py-1 rounded-xl text-xs font-serif font-bold transition-all shadow-xs cursor-pointer disabled:opacity-50 ${
+              reminderPrefs.deviceNotificationsEnabled && notifPermission === 'granted'
+                ? 'bg-cozy-forest text-white'
+                : 'bg-cozy-parchmentDark/70 dark:bg-darkSurface-border text-cozy-brown/80'
+            }`}
+          >
+            {reminderPrefs.deviceNotificationsEnabled && notifPermission === 'granted'
+              ? 'ON'
+              : 'OFF'}
+          </button>
+        </div>
+
+        {reminderPrefs.deviceNotificationsEnabled && notifPermission === 'granted' && (
+          <div className="space-y-2.5 pt-2 border-t border-cozy-gold/20">
+          {/* Water Reminder Toggle */}
+          <div className="flex items-center justify-between">
+            <div>
+              <div className="text-xs font-semibold text-cozy-forestDark dark:text-cozy-ivory">
+                💧 Water Reminders
+              </div>
+              <div className="text-[10px] text-cozy-brown dark:text-darkSurface-textMuted">
+                Alert when scheduled hydration glasses are missed
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => updateReminderPrefs({ waterEnabled: !reminderPrefs.waterEnabled })}
+              className={`px-3 py-1 rounded-xl text-xs font-serif font-bold transition-all shadow-xs cursor-pointer ${
+                reminderPrefs.waterEnabled
+                  ? 'bg-cozy-forest text-white'
+                  : 'bg-cozy-parchmentDark/70 dark:bg-darkSurface-border text-cozy-brown/80'
+              }`}
+            >
+              {reminderPrefs.waterEnabled ? 'ON' : 'OFF'}
+            </button>
+          </div>
+
+          {/* Incomplete Tasks Toggle + Time */}
+          <div className="flex items-center justify-between pt-2 border-t border-cozy-gold/15">
+            <div>
+              <div className="text-xs font-semibold text-cozy-forestDark dark:text-cozy-ivory">
+                ⚔️ Incomplete Tasks Check-in
+              </div>
+              <div className="text-[10px] text-cozy-brown dark:text-darkSurface-textMuted">
+                Remind if daily habits or study blocks are unfinished
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="time"
+                value={reminderPrefs.tasksReminderTime}
+                onChange={(e) => updateReminderPrefs({ tasksReminderTime: e.target.value })}
+                className="text-[11px] px-2 py-1 rounded-lg border border-cozy-gold/30 bg-white dark:bg-darkSurface-bg text-cozy-forestDark dark:text-cozy-ivory"
+              />
+              <button
+                type="button"
+                onClick={() =>
+                  updateReminderPrefs({
+                    incompleteTasksEnabled: !reminderPrefs.incompleteTasksEnabled,
+                  })
+                }
+                className={`px-3 py-1 rounded-xl text-xs font-serif font-bold transition-all shadow-xs cursor-pointer ${
+                  reminderPrefs.incompleteTasksEnabled
+                    ? 'bg-cozy-forest text-white'
+                    : 'bg-cozy-parchmentDark/70 dark:bg-darkSurface-border text-cozy-brown/80'
+                }`}
+              >
+                {reminderPrefs.incompleteTasksEnabled ? 'ON' : 'OFF'}
+              </button>
+            </div>
+          </div>
+
+          {/* Daily Quote Toggle + Time */}
+          <div className="flex items-center justify-between pt-2 border-t border-cozy-gold/15">
+            <div>
+              <div className="text-xs font-semibold text-cozy-forestDark dark:text-cozy-ivory">
+                ✨ Daily Motivational Quote
+              </div>
+              <div className="text-[10px] text-cozy-brown dark:text-darkSurface-textMuted">
+                Send one of today's 10 quotes to your device
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="time"
+                value={reminderPrefs.quoteReminderTime}
+                onChange={(e) => updateReminderPrefs({ quoteReminderTime: e.target.value })}
+                className="text-[11px] px-2 py-1 rounded-lg border border-cozy-gold/30 bg-white dark:bg-darkSurface-bg text-cozy-forestDark dark:text-cozy-ivory"
+              />
+              <button
+                type="button"
+                onClick={() => updateReminderPrefs({ quotesEnabled: !reminderPrefs.quotesEnabled })}
+                className={`px-3 py-1 rounded-xl text-xs font-serif font-bold transition-all shadow-xs cursor-pointer ${
+                  reminderPrefs.quotesEnabled
+                    ? 'bg-cozy-forest text-white'
+                    : 'bg-cozy-parchmentDark/70 dark:bg-darkSurface-border text-cozy-brown/80'
+                }`}
+              >
+                {reminderPrefs.quotesEnabled ? 'ON' : 'OFF'}
+              </button>
+            </div>
+          </div>
+        </div>
+        )}
       </div>
 
       {/* 4. Backup & Privacy Card */}

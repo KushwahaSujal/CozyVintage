@@ -42,6 +42,8 @@ import { resetUserCloudData } from '../services/supabase/resetService';
 import { Shield, X, Lock } from 'lucide-react';
 import { calculateChallengeDay, getTodayISTDate } from '../utils/dateUtils';
 import { PERSONAL_QUOTES, getDailyQuotesBatch } from '../utils/quoteUtils';
+import { CelebrationCard, type CelebrationPayload } from '../components/common/CelebrationCard';
+import { fireCelebrationConfetti, fireGoldenSparkles } from '../utils/confetti';
 import type {
   UserProfile,
   ChallengeCommitment,
@@ -70,6 +72,7 @@ export const App: React.FC = () => {
   const [quotes, setQuotes] = useState<DailyWisdomQuote[]>(() =>
     getDailyQuotesBatch(PERSONAL_QUOTES, getTodayISTDate(), 10)
   );
+  const [celebration, setCelebration] = useState<CelebrationPayload | null>(null);
 
   // Gamification & XP State
   const [lifetimeXp, setLifetimeXp] = useState<number>(0);
@@ -390,6 +393,148 @@ export const App: React.FC = () => {
     };
   }, [clearAccountState, loadData]);
 
+  // Device Reminder Scheduler (Water, Incomplete Tasks, Daily Quote)
+  const reminderSnapshotRef = useRef({
+    hydration,
+    habits,
+    subjects,
+    quotes,
+  });
+
+  useEffect(() => {
+    reminderSnapshotRef.current = { hydration, habits, subjects, quotes };
+  }, [hydration, habits, subjects, quotes]);
+
+  useEffect(() => {
+    const activeUid = authSession?.id;
+    if (!activeUid || !user || !challenge || isLocked) return;
+
+    const parseTimeToMinutes = (timeStr: string): number | null => {
+      const m24 = /^(\d{1,2}):(\d{2})$/.exec(timeStr.trim());
+      if (m24) {
+        return Number(m24[1]) * 60 + Number(m24[2]);
+      }
+      const m12 = /^(\d{1,2}):(\d{2})\s*(AM|PM)$/i.exec(timeStr.trim());
+      if (!m12) return null;
+      let hours = Number(m12[1]);
+      const mins = Number(m12[2]);
+      const meridiem = m12[3].toUpperCase();
+      if (meridiem === 'PM' && hours < 12) hours += 12;
+      if (meridiem === 'AM' && hours === 12) hours = 0;
+      return hours * 60 + mins;
+    };
+
+    const getNowISTMinutes = (): number => {
+      const hhmm = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Kolkata',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }).format(new Date());
+      const [h, m] = hhmm.split(':').map(Number);
+      return (h || 0) * 60 + (m || 0);
+    };
+
+    const evaluateReminders = () => {
+      if (activeUserIdRef.current !== activeUid) return;
+      if (notificationService.getPermissionState() !== 'granted') return;
+
+      const todayIST = getTodayISTDate();
+      const nowMinutes = getNowISTMinutes();
+      const prefs = notificationService.getReminderPreferences(activeUid);
+      if (!prefs.deviceNotificationsEnabled) return;
+      const snap = reminderSnapshotRef.current;
+
+      // 1. Water reminders for unfilled glasses whose scheduled time has passed (within 3h window)
+      if (prefs.waterEnabled) {
+        for (const glass of snap.hydration) {
+          if (glass.isFilled) continue;
+          const slotMinutes = parseTimeToMinutes(glass.time);
+          if (slotMinutes === null) continue;
+          const slotKey = `water_${glass.id}`;
+          if (
+            nowMinutes >= slotMinutes &&
+            nowMinutes < slotMinutes + 180 &&
+            !notificationService.wasReminderSentToday(activeUid, slotKey, todayIST)
+          ) {
+            notificationService.pushReminder(
+              activeUid,
+              `Hey ${user.name.split(/\s+/)[0] || 'Champ'}, Water Time! 💧`,
+              notificationService.getPersonalizedWaterMessage(user.name),
+              'reminder'
+            );
+            notificationService.markReminderSentToday(activeUid, slotKey, todayIST);
+            break;
+          }
+        }
+      }
+
+      // 2. Daily motivational quote from today's 10-quote batch
+      if (prefs.quotesEnabled && snap.quotes.length > 0) {
+        const quoteMinutes = parseTimeToMinutes(prefs.quoteReminderTime);
+        if (
+          quoteMinutes !== null &&
+          nowMinutes >= quoteMinutes &&
+          !notificationService.wasReminderSentToday(activeUid, 'daily_quote', todayIST)
+        ) {
+          const picked = snap.quotes[Math.floor(Math.random() * snap.quotes.length)];
+          notificationService.pushReminder(
+            activeUid,
+            `Daily Wisdom • ${picked.author}`,
+            `"${picked.text}"`,
+            'wisdom'
+          );
+          notificationService.markReminderSentToday(activeUid, 'daily_quote', todayIST);
+        }
+      }
+
+      // 3. Incomplete tasks/habits check-in
+      if (prefs.incompleteTasksEnabled) {
+        const tasksMinutes = parseTimeToMinutes(prefs.tasksReminderTime);
+        if (
+          tasksMinutes !== null &&
+          nowMinutes >= tasksMinutes &&
+          !notificationService.wasReminderSentToday(activeUid, 'incomplete_tasks', todayIST)
+        ) {
+          const pendingHabits = snap.habits.filter((h) => !h.isCompleted).length;
+          const pendingSubjects = snap.subjects.filter((s) => !s.isCompleted).length;
+          if (pendingHabits > 0 || pendingSubjects > 0) {
+            notificationService.pushReminder(
+              activeUid,
+              `You've Got This, ${user.name.split(/\s+/)[0] || 'Champ'}! ⚔️`,
+              notificationService.getPersonalizedHabitMessage(
+                user.name,
+                pendingHabits,
+                pendingSubjects
+              ),
+              'reminder'
+            );
+          }
+          notificationService.markReminderSentToday(activeUid, 'incomplete_tasks', todayIST);
+        }
+      }
+    };
+
+    evaluateReminders();
+    const timer = setInterval(evaluateReminders, 15_000);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        evaluateReminders();
+      }
+    };
+    const handlePrefsUpdated = () => {
+      evaluateReminders();
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('cozy-reminder-prefs-updated', handlePrefsUpdated);
+
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('cozy-reminder-prefs-updated', handlePrefsUpdated);
+    };
+  }, [authSession?.id, user, challenge, isLocked]);
+
   // Compute Current Rank
   const getCurrentRank = (): RankInfo => {
     for (let i = RANKS.length - 1; i >= 0; i--) {
@@ -476,6 +621,9 @@ export const App: React.FC = () => {
 
   // Handlers for Hydration
   const handleToggleHydration = async (id: number) => {
+    const targetGlass = hydration.find((g) => g.id === id);
+    const wasFilled = targetGlass?.isFilled ?? false;
+
     const updated = hydration.map((g) =>
       g.id === id
         ? {
@@ -489,6 +637,32 @@ export const App: React.FC = () => {
     );
 
     setHydration(updated);
+
+    if (!wasFilled && targetGlass) {
+      const filledCount = updated.filter((g) => g.isFilled).length;
+      const firstName = user?.name?.split(/\s+/)[0] || 'Champ';
+      if (filledCount === updated.length) {
+        fireCelebrationConfetti();
+        setCelebration({
+          id: `cel_water_all_${Date.now()}`,
+          emoji: '🌊',
+          title: `Hydration Champion, ${firstName}!`,
+          message: `You finished all ${updated.length} glasses today! Your focus and energy are unstoppable.`,
+          badgeText: `+${targetGlass.xp} XP • ${filledCount}/${updated.length} Glasses`,
+          variant: 'water',
+        });
+      } else {
+        fireGoldenSparkles();
+        setCelebration({
+          id: `cel_water_${Date.now()}`,
+          emoji: '💧',
+          title: `Refreshing Sip, ${firstName}!`,
+          message: `Glass ${filledCount} of ${updated.length} logged — your mind and body thank you!`,
+          badgeText: `+${targetGlass.xp} XP`,
+          variant: 'water',
+        });
+      }
+    }
 
     try {
       const userId = await getCurrentUserId();
@@ -514,6 +688,9 @@ export const App: React.FC = () => {
     seconds: number,
     isCompleted: boolean
   ) => {
+    const prevSubject = subjects.find((s) => s.id === id);
+    const newlyCompleted = Boolean(isCompleted && prevSubject && !prevSubject.isCompleted);
+
     const updated = subjects.map((s) =>
       s.id === id
         ? { ...s, actualSecondsStudied: seconds, isCompleted }
@@ -521,6 +698,19 @@ export const App: React.FC = () => {
     );
 
     setSubjects(updated);
+
+    if (newlyCompleted && prevSubject) {
+      const firstName = user?.name?.split(/\s+/)[0] || 'Champ';
+      fireCelebrationConfetti();
+      setCelebration({
+        id: `cel_study_${Date.now()}`,
+        emoji: '📚',
+        title: `Focus Target Reached, ${firstName}!`,
+        message: `You completed your ${prevSubject.name} study target. Awesome discipline!`,
+        badgeText: `+${prevSubject.xp} XP`,
+        variant: 'study',
+      });
+    }
 
     try {
       const userId = await getCurrentUserId();
@@ -573,6 +763,20 @@ export const App: React.FC = () => {
 
       // 6. Update IndexedDB
       await db.habitsByUser.bulkPut(accountHabits);
+
+      if (newCompletionStatus) {
+        const syncedHabit = accountHabits.find((h) => h.id === id) || habit;
+        const firstName = user?.name?.split(/\s+/)[0] || 'Champ';
+        fireGoldenSparkles();
+        setCelebration({
+          id: `cel_habit_${Date.now()}`,
+          emoji: syncedHabit.icon || '✨',
+          title: `Way to Go, ${firstName}!`,
+          message: `"${syncedHabit.name}" completed! Every promise you keep makes you stronger.`,
+          badgeText: `+${syncedHabit.xp} XP • ${syncedHabit.streak}d Streak`,
+          variant: 'habit',
+        });
+      }
 
       console.log('Habit completion synced successfully!');
     } catch (error) {
@@ -1667,6 +1871,7 @@ export const App: React.FC = () => {
         {currentTab === 'profile' && (
           <ProfilePage
             user={user}
+            userId={authSession?.id}
             challenge={challenge}
             onUpdateUser={handleUpdateUser}
             onResetAllData={handleResetAllData}
@@ -1688,6 +1893,12 @@ export const App: React.FC = () => {
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
         pendingXp={pendingXp}
+      />
+
+      {/* Animated Congratulation Card */}
+      <CelebrationCard
+        celebration={celebration}
+        onClose={() => setCelebration(null)}
       />
     </div>
   );

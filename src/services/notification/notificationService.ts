@@ -10,11 +10,29 @@ export interface InAppNotification {
   actionRoute?: string;
 }
 
+export interface ReminderPreferences {
+  deviceNotificationsEnabled: boolean;
+  waterEnabled: boolean;
+  incompleteTasksEnabled: boolean;
+  tasksReminderTime: string; // HH:MM (24h, Asia/Kolkata)
+  quotesEnabled: boolean;
+  quoteReminderTime: string; // HH:MM (24h, Asia/Kolkata)
+}
+
+export const DEFAULT_REMINDER_PREFERENCES: ReminderPreferences = {
+  deviceNotificationsEnabled: false,
+  waterEnabled: true,
+  incompleteTasksEnabled: true,
+  tasksReminderTime: '20:00',
+  quotesEnabled: true,
+  quoteReminderTime: '09:00',
+};
+
 export const PERSONALITY_DIALOGUES = {
   waterDelayed: [
-    'Boss, paani peena bhi bhool gaye? Ek glass ho jaaye! 💧',
-    'Thoda pause lijiye aur ek glass fresh water pee lijiye. Your brain will thank you!',
-    'Hydration check, boss! Stay energized and sharp.',
+    'Hey! Quick hydration check — grab a fresh glass of water right now. Your focus and energy deserve it! 💧⚡',
+    'Pause for 10 seconds and drink a cool glass of water! Let’s keep that mind sharp and unstoppable! 🌊✨',
+    'Looking out for you — your brain runs on water! Take a refreshing sip right now and recharge! 💙💧',
   ],
   studyDelayed: [
     'Books aapka intezaar kar rahi hain. Chaliye, 25 minutes se start karte hain. 📖',
@@ -81,12 +99,150 @@ class NotificationService {
     this.listeners.forEach((l) => l([...this.inAppQueue]));
   }
 
+  public getPermissionState(): NotificationPermission | 'unsupported' {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      return 'unsupported';
+    }
+    return Notification.permission;
+  }
+
   public async requestBrowserPermission(): Promise<boolean> {
     if (typeof window !== 'undefined' && 'Notification' in window) {
       const perm = await Notification.requestPermission();
       return perm === 'granted';
     }
     return false;
+  }
+
+  public getReminderPreferences(userId?: string | null): ReminderPreferences {
+    const permissionGranted = this.getPermissionState() === 'granted';
+    if (!userId) {
+      return {
+        ...DEFAULT_REMINDER_PREFERENCES,
+        deviceNotificationsEnabled: permissionGranted,
+      };
+    }
+    try {
+      const raw = localStorage.getItem(`cozy_reminder_prefs_v1_${userId}`);
+      if (!raw) {
+        return {
+          ...DEFAULT_REMINDER_PREFERENCES,
+          deviceNotificationsEnabled: permissionGranted,
+        };
+      }
+      const parsed = JSON.parse(raw) as Partial<ReminderPreferences>;
+      return {
+        deviceNotificationsEnabled:
+          parsed.deviceNotificationsEnabled ?? permissionGranted,
+        waterEnabled: parsed.waterEnabled ?? DEFAULT_REMINDER_PREFERENCES.waterEnabled,
+        incompleteTasksEnabled:
+          parsed.incompleteTasksEnabled ?? DEFAULT_REMINDER_PREFERENCES.incompleteTasksEnabled,
+        tasksReminderTime:
+          typeof parsed.tasksReminderTime === 'string' && /^\d{2}:\d{2}$/.test(parsed.tasksReminderTime)
+            ? parsed.tasksReminderTime
+            : DEFAULT_REMINDER_PREFERENCES.tasksReminderTime,
+        quotesEnabled: parsed.quotesEnabled ?? DEFAULT_REMINDER_PREFERENCES.quotesEnabled,
+        quoteReminderTime:
+          typeof parsed.quoteReminderTime === 'string' && /^\d{2}:\d{2}$/.test(parsed.quoteReminderTime)
+            ? parsed.quoteReminderTime
+            : DEFAULT_REMINDER_PREFERENCES.quoteReminderTime,
+      };
+    } catch {
+      return { ...DEFAULT_REMINDER_PREFERENCES };
+    }
+  }
+
+  public saveReminderPreferences(userId: string, prefs: ReminderPreferences): void {
+    try {
+      localStorage.setItem(`cozy_reminder_prefs_v1_${userId}`, JSON.stringify(prefs));
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('cozy-reminder-prefs-updated'));
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  public clearReminderSentToday(userId: string, slotKey: string, todayDate: string): void {
+    try {
+      const key = `cozy_reminder_sent_v1_${userId}_${todayDate}`;
+      const raw = localStorage.getItem(key);
+      if (!raw) return;
+      const list: string[] = JSON.parse(raw);
+      const filtered = list.filter((k) => k !== slotKey);
+      localStorage.setItem(key, JSON.stringify(filtered));
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  public wasReminderSentToday(userId: string, slotKey: string, todayDate: string): boolean {
+    try {
+      const raw = localStorage.getItem(`cozy_reminder_sent_v1_${userId}_${todayDate}`);
+      if (!raw) return false;
+      const list = JSON.parse(raw) as unknown;
+      return Array.isArray(list) && list.includes(slotKey);
+    } catch {
+      return false;
+    }
+  }
+
+  public markReminderSentToday(userId: string, slotKey: string, todayDate: string): void {
+    try {
+      const key = `cozy_reminder_sent_v1_${userId}_${todayDate}`;
+      const raw = localStorage.getItem(key);
+      const list: string[] = raw ? JSON.parse(raw) : [];
+      if (!list.includes(slotKey)) {
+        list.push(slotKey);
+        localStorage.setItem(key, JSON.stringify(list));
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  public async sendDeviceNotification(
+    title: string,
+    body: string,
+    tag?: string
+  ): Promise<boolean> {
+    if (
+      typeof window === 'undefined' ||
+      !('Notification' in window) ||
+      Notification.permission !== 'granted'
+    ) {
+      return false;
+    }
+
+    const options: NotificationOptions = {
+      body,
+      icon: '/icons/icon-192.png',
+      badge: '/icons/icon-192.png',
+      tag: tag || `cozy_${Date.now()}`,
+    };
+
+    // Prefer Service Worker showNotification (required on Android Chrome / installed PWAs)
+    if ('serviceWorker' in navigator) {
+      try {
+        const reg = await Promise.race([
+          navigator.serviceWorker.ready,
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
+        ]);
+        if (reg && typeof reg.showNotification === 'function') {
+          await reg.showNotification(title, options);
+          return true;
+        }
+      } catch {
+        // Fall through to window.Notification
+      }
+    }
+
+    try {
+      new Notification(title, options);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   public pushReminder(
@@ -111,17 +267,10 @@ class NotificationService {
     if (this.inAppQueue.length > 8) this.inAppQueue.pop();
     this.notifyListeners();
 
-    // Trigger system notification if permitted
-    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-      try {
-        new Notification(title, {
-          body: message,
-          icon: '/icons/icon-192.png',
-          badge: '/icons/icon.svg',
-        });
-      } catch {
-        // Fallback to in-app notification handled
-      }
+    // Trigger OS/device notification only if user enabled device notifications and browser permitted it
+    const prefs = this.getReminderPreferences(this.activeUserId);
+    if (prefs.deviceNotificationsEnabled) {
+      void this.sendDeviceNotification(title, message, `cozy_${type}_${Date.now()}`);
     }
   }
 
@@ -136,6 +285,32 @@ class NotificationService {
       return val[Math.floor(Math.random() * val.length)];
     }
     return 'Chalo boss, aaj kuch achha karte hain!';
+  }
+
+  public getPersonalizedWaterMessage(userName?: string): string {
+    const first = userName?.trim().split(/\s+/)[0] || 'Champ';
+    const messages = [
+      `Hey ${first}! Quick pause for you — grab a fresh glass of water right now. Your focus and energy deserve it! 💧⚡`,
+      `${first}, hydration check! Take a deep breath and drink one cool glass of water — let's keep that mind sharp! 🌊✨`,
+      `Looking out for you, ${first}! Your brain runs on water — sip a glass now and recharge! 💙💧`,
+      `Hey ${first}, don't forget to take care of yourself while grinding — one refreshing glass of water, right now! 💧🌿`,
+    ];
+    return messages[Math.floor(Math.random() * messages.length)];
+  }
+
+  public getPersonalizedHabitMessage(
+    userName: string | undefined,
+    pendingHabits: number,
+    pendingSubjects: number
+  ): string {
+    const first = userName?.trim().split(/\s+/)[0] || 'Champ';
+    const totalPending = pendingHabits + pendingSubjects;
+    const messages = [
+      `${first}, you've got ${totalPending} small win(s) waiting today — start with just 5 minutes on the easiest one. Future you will be so proud! 🔥`,
+      `Hey ${first}! Small promises kept every day build an unstoppable life. Knock out one task right now — I'm rooting for you! ⚔️✨`,
+      `You're closer than you think, ${first}! ${pendingHabits} habit(s) and ${pendingSubjects} study block(s) left — one focused push turns today into a victory! 🚀`,
+    ];
+    return messages[Math.floor(Math.random() * messages.length)];
   }
 }
 
