@@ -7,12 +7,14 @@ import type { DailyWisdomQuote } from '../../types';
 
 interface QuotePlayerProps {
   quote: DailyWisdomQuote;
+  quoteCounterLabel?: string;
   onToggleFavorite?: (id: string) => void;
   onNextQuote?: () => void;
 }
 
 export const QuotePlayer: React.FC<QuotePlayerProps> = ({
   quote,
+  quoteCounterLabel,
   onToggleFavorite,
   onNextQuote,
 }) => {
@@ -152,13 +154,20 @@ export const QuotePlayer: React.FC<QuotePlayerProps> = ({
 
           {/* Next Quote */}
           {onNextQuote && (
-            <button
-              type="button"
-              onClick={onNextQuote}
-              className="text-[11px] text-cozy-brown dark:text-darkSurface-textMuted hover:text-cozy-forest px-2 py-1"
-            >
-              Next →
-            </button>
+            <div className="flex items-center gap-1.5">
+              {quoteCounterLabel && (
+                <span className="text-[10px] font-semibold text-cozy-brown/75 dark:text-darkSurface-textMuted">
+                  {quoteCounterLabel}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={onNextQuote}
+                className="text-[11px] text-cozy-brown dark:text-darkSurface-textMuted hover:text-cozy-forest px-2 py-1"
+              >
+                Next →
+              </button>
+            </div>
           )}
         </div>
       </div>

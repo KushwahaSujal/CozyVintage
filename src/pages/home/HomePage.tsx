@@ -192,6 +192,7 @@ export const HomePage: React.FC<HomePageProps> = ({
       {currentQuote && (
         <QuotePlayer
           quote={currentQuote}
+          quoteCounterLabel={`${(activeQuoteIndex % quotes.length) + 1} / ${quotes.length}`}
           onNextQuote={() => setActiveQuoteIndex((i) => i + 1)}
         />
       )}

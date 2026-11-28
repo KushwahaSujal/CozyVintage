@@ -40,7 +40,8 @@ import {
 } from '../services/supabase/habitService';
 import { resetUserCloudData } from '../services/supabase/resetService';
 import { Shield, X, Lock } from 'lucide-react';
-import { calculateChallengeDay } from '../utils/dateUtils';
+import { calculateChallengeDay, getTodayISTDate } from '../utils/dateUtils';
+import { PERSONAL_QUOTES, getDailyQuotesBatch } from '../utils/quoteUtils';
 import type {
   UserProfile,
   ChallengeCommitment,
@@ -66,7 +67,9 @@ export const App: React.FC = () => {
   const [subjects, setSubjects] = useState<StudySubject[]>(DEFAULT_STUDY_SUBJECTS);
   const [habits, setHabits] = useState<HabitItem[]>([]);
   const [rewards, setRewards] = useState<RewardVaultItem[]>(DEFAULT_REWARDS);
-  const [quotes, setQuotes] = useState<DailyWisdomQuote[]>(DEFAULT_QUOTES);
+  const [quotes, setQuotes] = useState<DailyWisdomQuote[]>(() =>
+    getDailyQuotesBatch(PERSONAL_QUOTES, getTodayISTDate(), 10)
+  );
 
   // Gamification & XP State
   const [lifetimeXp, setLifetimeXp] = useState<number>(0);
@@ -311,10 +314,10 @@ export const App: React.FC = () => {
           setRewards(DEFAULT_REWARDS);
         }
 
-        // Load quotes
-        const qt = await db.quotes.toArray();
-        if (isStale()) return;
-        if (qt.length > 0) setQuotes(qt);
+        // Load today's 10 random personal quotes (scoped per user & IST date)
+        if (!isStale()) {
+          setQuotes(getDailyQuotesBatch(PERSONAL_QUOTES, getTodayISTDate(), 10, userId));
+        }
 
         // Load account-specific XP from localStorage
         const savedLifetime = localStorage.getItem(
