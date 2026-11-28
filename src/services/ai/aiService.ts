@@ -29,7 +29,12 @@ export async function askAI(
   // 1. Try Gemini if key is provided and provider is gemini
   if (provider === 'gemini' && geminiKey) {
     try {
-      const model = mode === 'deep' ? 'gemini-1.5-pro' : 'gemini-1.5-flash';
+      const model =
+        mode === 'deep'
+          ? 'gemini-2.5-pro'
+          : settings?.selectedModel && !settings.selectedModel.includes('1.5')
+          ? settings.selectedModel
+          : 'gemini-2.5-flash';
       const temperature = mode === 'deep' ? 0.2 : mode === 'balanced' ? 0.7 : 0.9;
       
       const res = await fetch(

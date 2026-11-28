@@ -3,19 +3,12 @@ export class HapticEngine {
   private isEnabled: boolean = true;
 
   constructor() {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('cozy_haptic_enabled');
-      if (saved !== null) {
-        this.isEnabled = saved === 'true';
-      }
-    }
+    // Preferences are loaded from the active user's profile.
   }
 
   public setEnabled(enabled: boolean) {
     this.isEnabled = enabled;
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('cozy_haptic_enabled', String(enabled));
-    }
+
     if (enabled) {
       this.testVibrate();
     }
@@ -27,6 +20,10 @@ export class HapticEngine {
 
   public isSupported(): boolean {
     return typeof window !== 'undefined' && 'vibrate' in navigator;
+  }
+
+  public reset(): void {
+    this.isEnabled = true;
   }
 
   public testVibrate() {

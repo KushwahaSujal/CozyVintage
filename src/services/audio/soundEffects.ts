@@ -10,22 +10,14 @@ class SoundEngine {
 
   constructor() {
     if (typeof window !== 'undefined') {
-      const savedEnabled = localStorage.getItem('cozy_sound_enabled');
-      if (savedEnabled !== null) {
-        this.isEnabled = savedEnabled === 'true';
-      }
-      const savedStyle = localStorage.getItem('cozy_sound_style') as SoundStyle | null;
-      if (savedStyle && ['vintage_bell', 'cozy_nature', 'retro_arcade'].includes(savedStyle)) {
-        this.currentStyle = savedStyle;
-      }
-
-      // Automatically unlock AudioContext on first user interaction anywhere
+      // Automatically unlock AudioContext on first user interaction
       const unlockAudio = () => {
         this.initContext();
         window.removeEventListener('click', unlockAudio);
         window.removeEventListener('touchstart', unlockAudio);
         window.removeEventListener('keydown', unlockAudio);
       };
+
       window.addEventListener('click', unlockAudio, { passive: true });
       window.addEventListener('touchstart', unlockAudio, { passive: true });
       window.addEventListener('keydown', unlockAudio, { passive: true });
@@ -34,9 +26,7 @@ class SoundEngine {
 
   public setEnabled(enabled: boolean) {
     this.isEnabled = enabled;
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('cozy_sound_enabled', String(enabled));
-    }
+
     if (enabled) {
       this.initContext();
     }
@@ -48,13 +38,15 @@ class SoundEngine {
 
   public setStyle(style: SoundStyle) {
     this.currentStyle = style;
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('cozy_sound_style', style);
-    }
   }
 
   public getStyle(): SoundStyle {
     return this.currentStyle;
+  }
+
+  public reset(): void {
+    this.isEnabled = true;
+    this.currentStyle = 'vintage_bell';
   }
 
   private initContext(): AudioContext | null {

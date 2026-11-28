@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Play,
   Pause,
@@ -34,33 +34,58 @@ export const StudyRoom: React.FC<StudyRoomProps> = ({
   const [manualMinutesInput, setManualMinutesInput] = useState<string>('30');
 
   const currentSubject = subjects.find((s) => s.id === activeSubjectId) || subjects[0];
+  const lastTickMsRef = useRef<number | null>(null);
+  const latestSubjectRef = useRef<StudySubject | undefined>(currentSubject);
 
-  // Timer interval handling
   useEffect(() => {
-    let interval: NodeJS.Timeout | null = null;
-    if (isRunning && currentSubject) {
-      interval = setInterval(() => {
-        const newSec = currentSubject.actualSecondsStudied + 1;
-        const targetSec = currentSubject.targetMinutes * 60;
-        const shouldComplete = newSec >= targetSec && !currentSubject.isCompleted;
+    latestSubjectRef.current = currentSubject;
+  }, [currentSubject]);
 
-        if (shouldComplete) {
-          sounds.playBulbIllumination();
-          haptic.celebrate();
-          fireGoldenSparkles();
-        }
-
-        onUpdateSubjectTime(
-          currentSubject.id,
-          newSec,
-          newSec >= targetSec || currentSubject.isCompleted
-        );
-      }, 1000);
+  // Drift-free timer interval handling (survives background tab throttling)
+  useEffect(() => {
+    if (!isRunning || !currentSubject) {
+      lastTickMsRef.current = null;
+      return;
     }
-    return () => {
-      if (interval) clearInterval(interval);
+
+    lastTickMsRef.current = Date.now();
+
+    const syncElapsed = () => {
+      const sub = latestSubjectRef.current;
+      if (!sub || lastTickMsRef.current === null) return;
+
+      const now = Date.now();
+      const elapsedSec = Math.floor((now - lastTickMsRef.current) / 1000);
+      if (elapsedSec <= 0) return;
+
+      lastTickMsRef.current += elapsedSec * 1000;
+      const newSec = sub.actualSecondsStudied + elapsedSec;
+      const targetSec = Math.max(1, sub.targetMinutes * 60);
+      const shouldComplete = newSec >= targetSec && !sub.isCompleted;
+
+      if (shouldComplete) {
+        sounds.playBulbIllumination();
+        haptic.celebrate();
+        fireGoldenSparkles();
+      }
+
+      onUpdateSubjectTime(sub.id, newSec, newSec >= targetSec || sub.isCompleted);
     };
-  }, [isRunning, currentSubject, onUpdateSubjectTime]);
+
+    const interval = setInterval(syncElapsed, 1000);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        syncElapsed();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      lastTickMsRef.current = null;
+    };
+  }, [isRunning, currentSubject?.id, onUpdateSubjectTime]);
 
   const handleStartTimer = () => {
     sounds.playClick();
@@ -117,7 +142,11 @@ export const StudyRoom: React.FC<StudyRoomProps> = ({
     return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   };
 
-  const targetSeconds = currentSubject.targetMinutes * 60;
+  if (!currentSubject) {
+    return null;
+  }
+
+  const targetSeconds = Math.max(1, currentSubject.targetMinutes * 60);
   const progressPercent = Math.min(
     100,
     Math.round((currentSubject.actualSecondsStudied / targetSeconds) * 100)
@@ -140,7 +169,7 @@ export const StudyRoom: React.FC<StudyRoomProps> = ({
             <h3 className="font-serif font-bold text-base text-cozy-forest dark:text-cozy-ivory flex items-center gap-1.5">
               Study Room
               <span className="text-[11px] font-sans bg-cozy-gold/20 text-cozy-brownDark dark:text-cozy-goldLight px-2 py-0.5 rounded-full font-semibold">
-                4 Hours Target
+                {Math.round(totalTargetMinutesAll / 60)}h Target
               </span>
             </h3>
             <p className="text-[11px] text-cozy-brown dark:text-darkSurface-textMuted">

@@ -11,22 +11,34 @@ import type {
   DailySnapshot,
   AISettings,
   RankInfo,
+  PendingHabitSyncItem,
 } from '../../types';
 
 export class CozyVintageDatabase extends Dexie {
   user!: Table<UserProfile, string>;
+  userById!: Table<UserProfile, string>;
   challenges!: Table<ChallengeCommitment, string>;
+  challengesByUser!: Table<ChallengeCommitment, [string, string]>;
   hydration!: Table<HydrationGlass, number>;
+  hydrationByUser!: Table<HydrationGlass, [string, number]>;
   subjects!: Table<StudySubject, string>;
+  subjectsByUser!: Table<StudySubject, [string, string]>;
   habits!: Table<HabitItem, string>;
+  habitsByUser!: Table<HabitItem, [string, string]>;
   rewards!: Table<RewardVaultItem, string>;
+  rewardsByUser!: Table<RewardVaultItem, [string, string]>;
   quotes!: Table<DailyWisdomQuote, string>;
   chatMessages!: Table<ChatMessage, string>;
+  chatMessagesByUser!: Table<ChatMessage, [string, string]>;
   dailyReports!: Table<DailySnapshot, string>;
+  dailyReportsByUser!: Table<DailySnapshot, [string, string]>;
   aiSettings!: Table<AISettings, string>;
+  aiSettingsByUser!: Table<AISettings, [string, string]>;
+  pendingHabitSyncByUser!: Table<PendingHabitSyncItem, [string, string]>;
 
   constructor() {
     super('CozyVintageDB');
+
     this.version(1).stores({
       user: 'name',
       challenges: 'id, status',
@@ -38,6 +50,245 @@ export class CozyVintageDatabase extends Dexie {
       chatMessages: 'id, role, timestamp',
       dailyReports: 'date',
       aiSettings: 'provider',
+    });
+
+    this.version(2).stores({
+      user: 'name',
+      challenges: 'id, status',
+      hydration: 'id',
+      subjects: 'id',
+      habits: 'id, category, userId',
+      rewards: 'id, status, streakRequirement',
+      quotes: 'id, timeSlot, category, isFavorite',
+      chatMessages: 'id, role, timestamp',
+      dailyReports: 'date',
+      aiSettings: 'provider',
+    });
+
+    this.version(3).stores({
+      user: 'name',
+      challenges: 'id, status',
+      hydration: 'id',
+      hydrationByUser: '[userId+id], userId',
+      subjects: 'id',
+      habits: 'id, category, userId',
+      rewards: 'id, status, streakRequirement',
+      quotes: 'id, timeSlot, category, isFavorite',
+      chatMessages: 'id, role, timestamp',
+      dailyReports: 'date',
+      aiSettings: 'provider',
+    });
+
+    this.version(4).stores({
+      user: 'name',
+      challenges: 'id, status',
+      hydration: 'id',
+      hydrationByUser: '[userId+id], userId',
+      subjects: 'id',
+      habits: 'id, category, userId',
+      rewards: 'id, status, streakRequirement',
+      quotes: 'id, timeSlot, category, isFavorite',
+      chatMessages: 'id, role, timestamp',
+      dailyReports: 'date',
+      dailyReportsByUser: '[userId+date], userId',
+      aiSettings: 'provider',
+    });
+
+    this.version(5).stores({
+      user: 'name',
+      challenges: 'id, status',
+      hydration: 'id',
+      hydrationByUser: '[userId+id], userId',
+      subjects: 'id',
+      habits: 'id, category, userId',
+      rewards: 'id, status, streakRequirement',
+      quotes: 'id, timeSlot, category, isFavorite',
+      chatMessages: 'id, role, timestamp',
+      dailyReports: 'date',
+      dailyReportsByUser: '[userId+date], userId',
+      aiSettings: 'provider',
+      aiSettingsByUser: '[userId+provider], userId',
+    });
+
+    this.version(6).stores({
+      user: 'name',
+      challenges: 'id, status',
+      challengesByUser: '[userId+id], userId',
+      hydration: 'id',
+      hydrationByUser: '[userId+id], userId',
+      subjects: 'id',
+      habits: 'id, category, userId',
+      rewards: 'id, status, streakRequirement',
+      quotes: 'id, timeSlot, category, isFavorite',
+      chatMessages: 'id, role, timestamp',
+      dailyReports: 'date',
+      dailyReportsByUser: '[userId+date], userId',
+      aiSettings: 'provider',
+      aiSettingsByUser: '[userId+provider], userId',
+    });
+
+    this.version(7).stores({
+      user: 'name',
+      challenges: 'id, status',
+      challengesByUser: '[userId+id], userId',
+      hydration: 'id',
+      hydrationByUser: '[userId+id], userId',
+      subjects: 'id',
+      subjectsByUser: '[userId+id], userId',
+      habits: 'id, category, userId',
+      rewards: 'id, status, streakRequirement',
+      quotes: 'id, timeSlot, category, isFavorite',
+      chatMessages: 'id, role, timestamp',
+      dailyReports: 'date',
+      dailyReportsByUser: '[userId+date], userId',
+      aiSettings: 'provider',
+      aiSettingsByUser: '[userId+provider], userId',
+    });
+
+    this.version(8).stores({
+      user: 'name',
+      challenges: 'id, status',
+      challengesByUser: '[userId+id], userId',
+      hydration: 'id',
+      hydrationByUser: '[userId+id], userId',
+      subjects: 'id',
+      subjectsByUser: '[userId+id], userId',
+      habits: 'id, category, userId',
+      rewards: 'id, status, streakRequirement',
+      rewardsByUser: '[userId+id], userId',
+      quotes: 'id, timeSlot, category, isFavorite',
+      chatMessages: 'id, role, timestamp',
+      dailyReports: 'date',
+      dailyReportsByUser: '[userId+date], userId',
+      aiSettings: 'provider',
+      aiSettingsByUser: '[userId+provider], userId',
+    });
+
+    this.version(9).stores({
+      user: 'name',
+      challenges: 'id, status',
+      challengesByUser: '[userId+id], userId',
+      hydration: 'id',
+      hydrationByUser: '[userId+id], userId',
+      subjects: 'id',
+      subjectsByUser: '[userId+id], userId',
+      habits: 'id, category, userId',
+      rewards: 'id, status, streakRequirement',
+      rewardsByUser: '[userId+id], userId',
+      quotes: 'id, timeSlot, category, isFavorite',
+      chatMessages: 'id, role, timestamp',
+      chatMessagesByUser: '[userId+id], userId',
+      dailyReports: 'date',
+      dailyReportsByUser: '[userId+date], userId',
+      aiSettings: 'provider',
+      aiSettingsByUser: '[userId+provider], userId',
+    });
+
+    this.version(10).stores({
+      user: 'name',
+      userById: 'userId',
+
+      challenges: 'id, status',
+      challengesByUser: '[userId+id], userId',
+
+      hydration: 'id',
+      hydrationByUser: '[userId+id], userId',
+
+      subjects: 'id',
+      subjectsByUser: '[userId+id], userId',
+
+      habits: 'id, category, userId',
+
+      rewards: 'id, status, streakRequirement',
+      rewardsByUser: '[userId+id], userId',
+
+      quotes: 'id, timeSlot, category, isFavorite',
+
+      chatMessages: 'id, role, timestamp',
+      chatMessagesByUser: '[userId+id], userId',
+
+      dailyReports: 'date',
+      dailyReportsByUser: '[userId+date], userId',
+
+      aiSettings: 'provider',
+      aiSettingsByUser: '[userId+provider], userId',
+    });
+
+    this.version(11)
+      .stores({
+        user: 'name',
+        userById: 'userId',
+
+        challenges: 'id, status',
+        challengesByUser: '[userId+id], userId',
+
+        hydration: 'id',
+        hydrationByUser: '[userId+id], userId',
+
+        subjects: 'id',
+        subjectsByUser: '[userId+id], userId',
+
+        habits: 'id, category, userId',
+        habitsByUser: '[userId+id], userId, category',
+
+        rewards: 'id, status, streakRequirement',
+        rewardsByUser: '[userId+id], userId',
+
+        quotes: 'id, timeSlot, category, isFavorite',
+
+        chatMessages: 'id, role, timestamp',
+        chatMessagesByUser: '[userId+id], userId',
+
+        dailyReports: 'date',
+        dailyReportsByUser: '[userId+date], userId',
+
+        aiSettings: 'provider',
+        aiSettingsByUser: '[userId+provider], userId',
+      })
+      .upgrade(async (tx) => {
+        const legacyHabits = await tx.table('habits').toArray();
+
+        const ownedHabits = legacyHabits.filter(
+          (habit) =>
+            typeof habit.userId === 'string' &&
+            habit.userId.trim().length > 0
+        );
+
+        if (ownedHabits.length > 0) {
+          await tx.table('habitsByUser').bulkPut(ownedHabits);
+        }
+      });
+
+    this.version(12).stores({
+      user: 'name',
+      userById: 'userId',
+
+      challenges: 'id, status',
+      challengesByUser: '[userId+id], userId',
+
+      hydration: 'id',
+      hydrationByUser: '[userId+id], userId',
+
+      subjects: 'id',
+      subjectsByUser: '[userId+id], userId',
+
+      habits: 'id, category, userId',
+      habitsByUser: '[userId+id], userId, category',
+      pendingHabitSyncByUser: '[userId+backupHabitId], userId, syncStatus',
+
+      rewards: 'id, status, streakRequirement',
+      rewardsByUser: '[userId+id], userId',
+
+      quotes: 'id, timeSlot, category, isFavorite',
+
+      chatMessages: 'id, role, timestamp',
+      chatMessagesByUser: '[userId+id], userId',
+
+      dailyReports: 'date',
+      dailyReportsByUser: '[userId+date], userId',
+
+      aiSettings: 'provider',
+      aiSettingsByUser: '[userId+provider], userId',
     });
   }
 }

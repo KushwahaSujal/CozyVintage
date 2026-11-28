@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   db,
   DEFAULT_HYDRATION_SCHEDULE,
@@ -10,6 +10,7 @@ import {
 } from '../services/database/db';
 import { sounds } from '../services/audio/soundEffects';
 import { haptic } from '../services/haptic/hapticFeedback';
+import { speechService } from '../services/speech/speechService';
 import { notificationService, type InAppNotification } from '../services/notification/notificationService';
 import { BottomNavigation, type NavigationTab } from '../components/navigation/BottomNavigation';
 import { TopBar } from '../components/navigation/TopBar';
@@ -29,8 +30,17 @@ import {
   subscribeToAuthChanges,
   type AuthUserSummary,
 } from '../services/supabase/supabaseClient';
-import { migrateLocalHabits } from '../services/supabase/habitService';
+import {
+  createHabit,
+  toggleHabitCompletion,
+  archiveHabit,
+  getHabits,
+  getCurrentUserId,
+  syncPendingHabitQueue,
+} from '../services/supabase/habitService';
+import { resetUserCloudData } from '../services/supabase/resetService';
 import { Shield, X, Lock } from 'lucide-react';
+import { calculateChallengeDay } from '../utils/dateUtils';
 import type {
   UserProfile,
   ChallengeCommitment,
@@ -40,6 +50,7 @@ import type {
   RewardVaultItem,
   DailyWisdomQuote,
   RankInfo,
+  PendingHabitSyncItem,
 } from '../types';
 
 export const App: React.FC = () => {
@@ -53,7 +64,7 @@ export const App: React.FC = () => {
   const [challenge, setChallenge] = useState<ChallengeCommitment | null>(null);
   const [hydration, setHydration] = useState<HydrationGlass[]>(DEFAULT_HYDRATION_SCHEDULE);
   const [subjects, setSubjects] = useState<StudySubject[]>(DEFAULT_STUDY_SUBJECTS);
-  const [habits, setHabits] = useState<HabitItem[]>(DEFAULT_HABITS);
+  const [habits, setHabits] = useState<HabitItem[]>([]);
   const [rewards, setRewards] = useState<RewardVaultItem[]>(DEFAULT_REWARDS);
   const [quotes, setQuotes] = useState<DailyWisdomQuote[]>(DEFAULT_QUOTES);
 
@@ -66,9 +77,273 @@ export const App: React.FC = () => {
   // In-app notifications
   const [activeNotifications, setActiveNotifications] = useState<InAppNotification[]>([]);
 
+  // Request identity & mount tracking to prevent stale async loads across account switches
+  const isMountedRef = useRef<boolean>(true);
+  const loadRequestIdRef = useRef<number>(0);
+  const activeUserIdRef = useRef<string | null>(null);
+
+  const clearAccountState = useCallback(() => {
+    setUser(null);
+    setChallenge(null);
+    setHydration(DEFAULT_HYDRATION_SCHEDULE);
+    setSubjects(DEFAULT_STUDY_SUBJECTS);
+    setHabits([]);
+    setRewards(DEFAULT_REWARDS);
+    setLifetimeXp(0);
+    setClaimedTodayXp(0);
+    setStreak(3);
+    setIsLocked(false);
+    setCurrentTab('home');
+    document.documentElement.classList.remove('dark');
+    notificationService.setActiveUser(null);
+    notificationService.reset();
+    setActiveNotifications([]);
+    sounds.reset();
+    haptic.reset();
+    speechService.stop();
+  }, []);
+
+  const loadData = useCallback(async (knownUser?: { id: string } | null) => {
+    const requestId = ++loadRequestIdRef.current;
+
+    try {
+      let activeUser = knownUser ?? null;
+      let sessionError: string | null = null;
+
+      if (!knownUser) {
+        const sessionResult = await getActiveSession();
+        if (!isMountedRef.current || loadRequestIdRef.current !== requestId) return;
+        activeUser = sessionResult.user;
+        sessionError = sessionResult.error;
+      }
+
+      const expectedUserId = activeUser?.id ?? null;
+      activeUserIdRef.current = expectedUserId;
+
+      const isStale = () =>
+        !isMountedRef.current ||
+        loadRequestIdRef.current !== requestId ||
+        activeUserIdRef.current !== expectedUserId;
+
+      if (sessionError) {
+        setAuthError(sessionError);
+      } else if (activeUser && 'email' in activeUser) {
+        setAuthSession(extractAuthUser(activeUser as Parameters<typeof extractAuthUser>[0]));
+        cleanOAuthUrlParams();
+      }
+
+      if (!activeUser) {
+        clearAccountState();
+        return;
+      }
+
+      if (isStale()) return;
+      notificationService.setActiveUser(activeUser.id);
+
+      const profile = await db.userById.get(activeUser.id);
+      if (isStale()) return;
+
+      if (profile) {
+        setUser(profile);
+        sounds.setEnabled(profile.soundEnabled);
+        if (profile.soundStyle) {
+          sounds.setStyle(profile.soundStyle);
+        }
+        haptic.setEnabled(profile.vibrationEnabled);
+
+        if (profile.theme === 'dark_forest') {
+          document.documentElement.classList.add('dark');
+        } else {
+          document.documentElement.classList.remove('dark');
+        }
+
+        if (profile.biometricLockEnabled) {
+          setIsLocked(true);
+        }
+
+        // Load challenges for the current account
+        const userChallenges = await db.challengesByUser
+          .where('userId')
+          .equals(activeUser.id)
+          .toArray();
+        if (isStale()) return;
+
+        if (userChallenges.length > 0) {
+          const loadedChallenge = userChallenges[0];
+          const computedDay = calculateChallengeDay(
+            loadedChallenge.startDate,
+            loadedChallenge.durationDays
+          );
+          if (loadedChallenge.currentDay !== computedDay) {
+            const updatedChallenge = { ...loadedChallenge, currentDay: computedDay };
+            await db.challengesByUser.put(updatedChallenge);
+            if (isStale()) return;
+            setChallenge(updatedChallenge);
+          } else {
+            setChallenge(loadedChallenge);
+          }
+        } else {
+          setChallenge(null);
+        }
+
+        // Load account-specific hydration
+        const hy = await db.hydrationByUser
+          .where('userId')
+          .equals(activeUser.id)
+          .toArray();
+        if (isStale()) return;
+
+        if (hy.length > 0) {
+          setHydration(hy);
+        } else {
+          setHydration(DEFAULT_HYDRATION_SCHEDULE);
+        }
+
+        // Load subjects for the current account
+        const userSubjects = await db.subjectsByUser
+          .where('userId')
+          .equals(activeUser.id)
+          .toArray();
+        if (isStale()) return;
+
+        if (userSubjects.length > 0) {
+          setSubjects(userSubjects);
+        } else {
+          setSubjects(DEFAULT_STUDY_SUBJECTS);
+        }
+
+        // Load account-specific habits
+        const userId = activeUser.id;
+        if (isStale()) return;
+
+        // Sync any pending backup habits for this account before fetching cloud habits
+        try {
+          await syncPendingHabitQueue(userId, isStale);
+        } catch (syncError) {
+          console.warn('Pending habit queue sync failed during load:', syncError);
+        }
+        if (isStale()) return;
+
+        // Re-read local habits after sync so any reconciled cloud IDs are up to date
+        const refreshedAccountHabits = await db.habitsByUser
+          .where('userId')
+          .equals(userId)
+          .toArray();
+        if (isStale()) return;
+
+        try {
+          // Supabase remains the source of truth
+          const cloudHabits = await getHabits();
+          if (isStale()) return;
+
+          // Attach account ownership to cached records
+          const accountCloudHabits = cloudHabits.map((habit) => ({
+            ...habit,
+            userId,
+          }));
+
+          // Preserve any still-pending local habits not yet present in cloud results
+          const remainingPendingItems = await db.pendingHabitSyncByUser
+            .where('userId')
+            .equals(userId)
+            .toArray();
+          if (isStale()) return;
+
+          const mergedHabitsById = new Map<string, HabitItem>(
+            accountCloudHabits.map((h) => [h.id, h])
+          );
+
+          for (const pendingItem of remainingPendingItems) {
+            if (mergedHabitsById.has(pendingItem.cloudHabitId)) {
+              if (pendingItem.needsCompletionSync) {
+                const existingCloud = mergedHabitsById.get(pendingItem.cloudHabitId)!;
+                mergedHabitsById.set(pendingItem.cloudHabitId, {
+                  ...existingCloud,
+                  isCompleted: true,
+                });
+              }
+              continue;
+            }
+
+            const localByCloudId = await db.habitsByUser.get([
+              userId,
+              pendingItem.cloudHabitId,
+            ]);
+            const localHabit =
+              localByCloudId ??
+              (await db.habitsByUser.get([userId, pendingItem.backupHabitId]));
+            if (isStale()) return;
+
+            if (localHabit && !mergedHabitsById.has(localHabit.id)) {
+              mergedHabitsById.set(localHabit.id, {
+                ...localHabit,
+                userId,
+              });
+            }
+          }
+
+          const mergedHabits = Array.from(mergedHabitsById.values());
+
+          await db.habitsByUser.bulkPut(mergedHabits);
+          if (isStale()) return;
+
+          setHabits(mergedHabits);
+          console.log('Account-specific habits loaded successfully!');
+        } catch (error) {
+          console.error('Cloud habit loading failed:', error);
+
+          // Only use this account's cached habits
+          if (!isStale()) {
+            setHabits(refreshedAccountHabits);
+          }
+        }
+
+        // Load rewards for the current account
+        const userRewards = await db.rewardsByUser
+          .where('userId')
+          .equals(activeUser.id)
+          .toArray();
+        if (isStale()) return;
+
+        if (userRewards.length > 0) {
+          setRewards(userRewards);
+        } else {
+          setRewards(DEFAULT_REWARDS);
+        }
+
+        // Load quotes
+        const qt = await db.quotes.toArray();
+        if (isStale()) return;
+        if (qt.length > 0) setQuotes(qt);
+
+        // Load account-specific XP from localStorage
+        const savedLifetime = localStorage.getItem(
+          `cozy_lifetime_xp_${userId}`
+        );
+        setLifetimeXp(savedLifetime !== null ? parseInt(savedLifetime, 10) || 0 : 0);
+
+        const savedClaimedToday = localStorage.getItem(
+          `cozy_claimed_today_xp_${userId}`
+        );
+        setClaimedTodayXp(
+          savedClaimedToday !== null ? parseInt(savedClaimedToday, 10) || 0 : 0
+        );
+
+        const savedStreak = localStorage.getItem(`cozy_streak_${userId}`);
+        setStreak(savedStreak !== null ? parseInt(savedStreak, 10) || 3 : 3);
+      }
+    } catch (err) {
+      console.warn('Failed loading data from IndexedDB:', err);
+    } finally {
+      if (isMountedRef.current && loadRequestIdRef.current === requestId) {
+        setIsLoading(false);
+      }
+    }
+  }, [clearAccountState]);
+
   // 1. Initial Load from IndexedDB & Supabase Auth
   useEffect(() => {
-    let isMounted = true;
+    isMountedRef.current = true;
 
     // Check if returning from Google OAuth with an error (e.g., cancelled or misconfigured)
     const callbackError = extractOAuthCallbackError();
@@ -78,144 +353,39 @@ export const App: React.FC = () => {
 
     // Subscribe to Supabase auth state changes (OAuth redirects, token refresh, sign out)
     const unsubscribeAuth = subscribeToAuthChanges((event, session) => {
-      if (!isMounted) return;
+      if (!isMountedRef.current) return;
 
       if (session?.user) {
+        const nextUserId = session.user.id;
         setAuthSession(extractAuthUser(session.user));
         setAuthError(null);
         cleanOAuthUrlParams();
+
+        if (activeUserIdRef.current !== nextUserId) {
+          clearAccountState();
+          setIsLoading(true);
+          loadData(session.user);
+        }
       } else if (event === 'SIGNED_OUT') {
+        ++loadRequestIdRef.current;
+        activeUserIdRef.current = null;
+        clearAccountState();
         setAuthSession(null);
-        setCurrentTab('home');
+        setIsLoading(false);
       }
     });
 
-    async function loadData() {
-      try {
-        const { user: activeUser, error: sessionError } = await getActiveSession();
-        if (isMounted) {
-          if (sessionError) {
-            setAuthError(sessionError);
-          } else if (activeUser) {
-            setAuthSession(extractAuthUser(activeUser));
-            cleanOAuthUrlParams();
-          }
-        }
-
-        const existingUsers = await db.user.toArray();
-        if (existingUsers.length > 0 && isMounted) {
-          const profile = existingUsers[0];
-          setUser(profile);
-          sounds.setEnabled(profile.soundEnabled);
-          if (profile.soundStyle) {
-            sounds.setStyle(profile.soundStyle);
-          }
-          haptic.setEnabled(profile.vibrationEnabled);
-
-          if (profile.theme === 'dark_forest') {
-            document.documentElement.classList.add('dark');
-          } else {
-            document.documentElement.classList.remove('dark');
-          }
-
-          if (profile.biometricLockEnabled) {
-            setIsLocked(true);
-          }
-
-          // Load challenges
-          const chals = await db.challenges.toArray();
-          if (chals.length > 0) {
-            setChallenge(chals[0]);
-          }
-
-          // Load hydration
-          const hy = await db.hydration.toArray();
-          if (hy.length > 0) setHydration(hy);
-
-          // Load subjects
-          const sub = await db.subjects.toArray();
-          if (sub.length > 0) setSubjects(sub);
-
-          // Load habits from IndexedDB
-          const hb = await db.habits.toArray();
-
-          if (hb.length > 0 && isMounted) {
-            setHabits(hb);
-
-            // Migrate local habits when a Google user is authenticated
-            if (activeUser) {
-              try {
-                console.log('Starting habit migration...');
-
-                const cloudHabits = await migrateLocalHabits(hb);
-
-                if (!isMounted) return;
-
-                // Preserve existing local progress while adopting Supabase UUIDs
-                const mergedHabits = cloudHabits.map((cloudHabit) => {
-                  const localHabit = hb.find(
-                    (local) =>
-                      local.name.trim().toLowerCase() ===
-                      cloudHabit.name.trim().toLowerCase()
-                  );
-
-                  return {
-                    ...cloudHabit,
-                    streak: localHabit?.streak ?? cloudHabit.streak,
-                    isCompleted: localHabit?.isCompleted ?? cloudHabit.isCompleted,
-                  };
-                });
-
-                await db.habits.bulkPut(mergedHabits);
-
-                if (!isMounted) return;
-
-                setHabits(mergedHabits);
-
-                console.log('Habit migration completed successfully!');
-              } catch (error) {
-                console.error('Habit migration failed:', error);
-                // Keep the existing local habits if migration fails.
-              }
-            }
-          }
-
-          // Load rewards
-          const rw = await db.rewards.toArray();
-          if (rw.length > 0) setRewards(rw);
-
-          // Load quotes
-          const qt = await db.quotes.toArray();
-          if (qt.length > 0) setQuotes(qt);
-
-          // Load lifetime XP from localStorage
-          const savedLifetime = localStorage.getItem('cozy_lifetime_xp');
-          if (savedLifetime) setLifetimeXp(parseInt(savedLifetime, 10) || 0);
-
-          const savedClaimedToday = localStorage.getItem('cozy_claimed_today_xp');
-          if (savedClaimedToday) setClaimedTodayXp(parseInt(savedClaimedToday, 10) || 0);
-
-          const savedStreak = localStorage.getItem('cozy_streak');
-          if (savedStreak) setStreak(parseInt(savedStreak, 10) || 3);
-        }
-      } catch (err) {
-        console.warn('Failed loading data from IndexedDB:', err);
-      } finally {
-        if (isMounted) {
-          setIsLoading(false);
-        }
-      }
-    }
     loadData();
 
     // Subscribe to notification reminders
     const unsub = notificationService.subscribe(setActiveNotifications);
     return () => {
-      isMounted = false;
+      isMountedRef.current = false;
+      ++loadRequestIdRef.current;
       unsubscribeAuth();
       unsub();
     };
-  }, []);
+  }, [clearAccountState, loadData]);
 
   // Compute Current Rank
   const getCurrentRank = (): RankInfo => {
@@ -246,19 +416,55 @@ export const App: React.FC = () => {
   const pendingXp = calculatePendingXp();
 
   // Handlers for Onboarding Completion
-  const handleOnboardingComplete = async (profile: UserProfile, comm: ChallengeCommitment) => {
+  const handleOnboardingComplete = async (
+    profile: UserProfile,
+    comm: ChallengeCommitment
+  ) => {
     setUser(profile);
     setChallenge(comm);
     sounds.setEnabled(profile.soundEnabled);
     haptic.setEnabled(profile.vibrationEnabled);
 
     try {
-      await db.user.put(profile);
-      await db.challenges.put(comm);
-      await db.hydration.bulkPut(DEFAULT_HYDRATION_SCHEDULE);
-      await db.subjects.bulkPut(DEFAULT_STUDY_SUBJECTS);
-      await db.habits.bulkPut(DEFAULT_HABITS);
-      await db.rewards.bulkPut(DEFAULT_REWARDS);
+      const userId = await getCurrentUserId();
+
+      if (!userId) {
+        throw new Error('No authenticated user found.');
+      }
+
+      notificationService.setActiveUser(userId);
+
+      await db.userById.put({ ...profile, userId });
+      await db.challengesByUser.put({ ...comm, userId });
+
+      await db.hydrationByUser.bulkPut(
+        DEFAULT_HYDRATION_SCHEDULE.map((glass) => ({
+          ...glass,
+          userId,
+        }))
+      );
+
+      await db.subjectsByUser.bulkPut(
+        DEFAULT_STUDY_SUBJECTS.map((subject) => ({
+          ...subject,
+          userId,
+        }))
+      );
+
+      const accountHabits = DEFAULT_HABITS.map((habit) => ({
+        ...habit,
+        userId,
+      }));
+      await db.habitsByUser.bulkPut(accountHabits);
+      setHabits(accountHabits);
+
+      await db.rewardsByUser.bulkPut(
+        DEFAULT_REWARDS.map((reward) => ({
+          ...reward,
+          userId,
+        }))
+      );
+
       await db.quotes.bulkPut(DEFAULT_QUOTES);
     } catch (err) {
       console.warn('IndexedDB write error:', err);
@@ -268,101 +474,316 @@ export const App: React.FC = () => {
   // Handlers for Hydration
   const handleToggleHydration = async (id: number) => {
     const updated = hydration.map((g) =>
-      g.id === id ? { ...g, isFilled: !g.isFilled, filledAt: !g.isFilled ? new Date().toISOString() : undefined } : g
+      g.id === id
+        ? {
+            ...g,
+            isFilled: !g.isFilled,
+            filledAt: !g.isFilled
+              ? new Date().toISOString()
+              : undefined,
+          }
+        : g
     );
+
     setHydration(updated);
+
     try {
-      await db.hydration.bulkPut(updated);
-    } catch { }
+      const userId = await getCurrentUserId();
+
+      if (!userId) {
+        throw new Error('No authenticated user found.');
+      }
+
+      const accountHydration = updated.map((g) => ({
+        ...g,
+        userId,
+      }));
+
+      await db.hydrationByUser.bulkPut(accountHydration);
+    } catch (error) {
+      console.error('Hydration update failed:', error);
+    }
   };
 
   // Handlers for Study
-  const handleUpdateSubjectTime = async (id: string, seconds: number, isCompleted: boolean) => {
+  const handleUpdateSubjectTime = async (
+    id: string,
+    seconds: number,
+    isCompleted: boolean
+  ) => {
     const updated = subjects.map((s) =>
-      s.id === id ? { ...s, actualSecondsStudied: seconds, isCompleted } : s
+      s.id === id
+        ? { ...s, actualSecondsStudied: seconds, isCompleted }
+        : s
     );
+
     setSubjects(updated);
+
     try {
-      await db.subjects.bulkPut(updated);
-    } catch { }
+      const userId = await getCurrentUserId();
+
+      if (!userId) {
+        throw new Error('No authenticated user found.');
+      }
+
+      const accountSubjects = updated.map((subject) => ({
+        ...subject,
+        userId,
+      }));
+
+      await db.subjectsByUser.bulkPut(accountSubjects);
+    } catch (error) {
+      console.error('Study subject update failed:', error);
+    }
   };
 
   // Handlers for Habits
   const handleToggleHabit = async (id: string) => {
-    const updated = habits.map((h) => {
-      if (h.id === id) {
-        const isDone = !h.isCompleted;
-        return {
-          ...h,
-          isCompleted: isDone,
-          streak: isDone ? h.streak + 1 : Math.max(0, h.streak - 1),
-        };
-      }
-      return h;
-    });
-    setHabits(updated);
+    const habit = habits.find((h) => h.id === id);
+
+    if (!habit) return;
+
+    const newCompletionStatus = !habit.isCompleted;
+
     try {
-      await db.habits.bulkPut(updated);
-    } catch { }
+      // 1. Save completion status to Supabase
+      await toggleHabitCompletion(id, newCompletionStatus);
+
+      // 2. Reload habits with schedule-aware streaks
+      const updatedHabits = await getHabits();
+
+      // 3. Get authenticated account ID
+      const userId = await getCurrentUserId();
+
+      if (!userId) {
+        throw new Error('No authenticated user found.');
+      }
+
+      // 4. Attach account ownership
+      const accountHabits = updatedHabits.map((h) => ({
+        ...h,
+        userId,
+      }));
+
+      // 5. Update React state
+      setHabits(accountHabits);
+
+      // 6. Update IndexedDB
+      await db.habitsByUser.bulkPut(accountHabits);
+
+      console.log('Habit completion synced successfully!');
+    } catch (error) {
+      console.error('Habit completion failed:', error);
+
+      alert(
+        error instanceof Error
+          ? error.message
+          : 'Unable to update habit completion.'
+      );
+    }
   };
 
   const handleAddHabit = async (item: HabitItem) => {
-    const updated = [...habits, item];
-    setHabits(updated);
     try {
-      await db.habits.put(item);
-    } catch { }
+      // 1. Get authenticated account ID
+      const userId = await getCurrentUserId();
+
+      if (!userId) {
+        throw new Error('No authenticated user found.');
+      }
+
+      // 2. Create habit in Supabase
+      const cloudHabit = await createHabit({
+        name: item.name,
+        category: item.category,
+        frequency: item.frequency,
+        selectedDays: item.selectedDays,
+        intervalDays: item.intervalDays,
+        xp: item.xp,
+        icon: item.icon,
+        description: item.description,
+        targetValue: item.targetValue,
+      });
+
+      // 3. Attach account ownership
+      const accountHabit = {
+        ...cloudHabit,
+        userId,
+      };
+
+      // 4. Save to IndexedDB
+      await db.habitsByUser.put(accountHabit);
+
+      // 5. Update React state
+      setHabits((previous) => [...previous, accountHabit]);
+
+      console.log('Habit created successfully in Supabase!');
+    } catch (error) {
+      console.error('Failed to create habit:', error);
+
+      alert(
+        error instanceof Error
+          ? error.message
+          : 'Unable to create habit. Please try again.'
+      );
+    }
   };
 
   const handleDeleteHabit = async (id: string) => {
-    const updated = habits.filter((h) => h.id !== id);
-    setHabits(updated);
     try {
-      await db.habits.delete(id);
-    } catch { }
+      const userId = await getCurrentUserId();
+
+      if (!userId) {
+        throw new Error('No authenticated user found.');
+      }
+
+      // 1. Archive the habit in Supabase
+      await archiveHabit(id);
+
+      // 2. Remove from frontend list
+      const updated = habits.filter((h) => h.id !== id);
+      setHabits(updated);
+
+      // 3. Remove from IndexedDB cache using compound key
+      await db.habitsByUser.delete([userId, id]);
+
+      console.log('Habit archived successfully!');
+    } catch (error) {
+      console.error('Habit archiving failed:', error);
+
+      alert(
+        error instanceof Error
+          ? error.message
+          : 'Unable to archive habit.'
+      );
+    }
   };
 
   // Claim XP Button Handler
-  const handleClaimXp = () => {
-    const newClaimedToday = claimedTodayXp + pendingXp;
-    const newLifetime = lifetimeXp + pendingXp;
-    setClaimedTodayXp(newClaimedToday);
-    setLifetimeXp(newLifetime);
-    localStorage.setItem('cozy_claimed_today_xp', String(newClaimedToday));
-    localStorage.setItem('cozy_lifetime_xp', String(newLifetime));
+  const handleClaimXp = async () => {
+    try {
+      const userId = await getCurrentUserId();
 
-    notificationService.pushReminder(
-      'XP Successfully Claimed! 🪙',
-      `You added ${pendingXp} XP to your lifetime balance. Keep building consistency!`,
-      'celebration'
-    );
+      if (!userId) {
+        throw new Error('No authenticated user found.');
+      }
+
+      const newClaimedToday = claimedTodayXp + pendingXp;
+      const newLifetime = lifetimeXp + pendingXp;
+
+      setClaimedTodayXp(newClaimedToday);
+      setLifetimeXp(newLifetime);
+
+      localStorage.setItem(
+        `cozy_claimed_today_xp_${userId}`,
+        String(newClaimedToday)
+      );
+
+      localStorage.setItem(
+        `cozy_lifetime_xp_${userId}`,
+        String(newLifetime)
+      );
+
+      notificationService.pushReminder(
+        userId,
+        'XP Successfully Claimed! 🪙',
+        `You added ${pendingXp} XP to your lifetime balance. Keep building consistency!`,
+        'celebration'
+      );
+    } catch (error) {
+      console.error('XP claim failed:', error);
+    }
+  };
+
+  // Resolve the active user ID offline-safely for local Dexie writes.
+  const resolveLocalUserId = async (): Promise<string | null> => {
+    try {
+      return await getCurrentUserId();
+    } catch {
+      try {
+        const { user: sessionUser } = await getActiveSession();
+        return sessionUser?.id ?? activeUserIdRef.current;
+      } catch {
+        return activeUserIdRef.current;
+      }
+    }
   };
 
   // Claim Real-Life Reward
   const handleClaimReward = async (id: string) => {
     const updated = rewards.map((r) =>
-      r.id === id ? { ...r, status: 'claimed' as const, claimedAt: new Date().toISOString() } : r
+      r.id === id
+        ? {
+            ...r,
+            status: 'claimed' as const,
+            claimedAt: new Date().toISOString(),
+          }
+        : r
     );
+
     setRewards(updated);
+
     try {
-      await db.rewards.bulkPut(updated);
-    } catch { }
+      const userId = await resolveLocalUserId();
+
+      if (!userId) {
+        throw new Error('No authenticated user found.');
+      }
+
+      const accountRewards = updated.map((reward) => ({
+        ...reward,
+        userId,
+      }));
+
+      await db.rewardsByUser.bulkPut(accountRewards);
+    } catch (error) {
+      console.error('Reward claiming failed:', error);
+    }
   };
 
   const handleAddCustomReward = async (rew: RewardVaultItem) => {
-    const updated = [...rewards, rew];
-    setRewards(updated);
     try {
-      await db.rewards.put(rew);
-    } catch { }
+      const userId = await resolveLocalUserId();
+
+      if (!userId) {
+        throw new Error('No authenticated user found.');
+      }
+
+      const accountReward = {
+        ...rew,
+        userId,
+      };
+
+      const updated = [...rewards, accountReward];
+      const accountRewards = updated.map((reward) => ({
+        ...reward,
+        userId,
+      }));
+
+      await db.rewardsByUser.bulkPut(accountRewards);
+
+      setRewards(accountRewards);
+    } catch (error) {
+      console.error('Custom reward creation failed:', error);
+    }
   };
 
   // Profile Update
   const handleUpdateUser = async (updated: UserProfile) => {
-    setUser(updated);
     try {
-      await db.user.put(updated);
-    } catch { }
+      const userId = await getCurrentUserId();
+
+      if (!userId) {
+        throw new Error('No authenticated user found.');
+      }
+
+      const accountProfile = { ...updated, userId };
+
+      await db.userById.put(accountProfile);
+      setUser(accountProfile);
+    } catch (err) {
+      console.error('Profile update failed:', err);
+    }
   };
 
   // Backup Export
@@ -391,47 +812,647 @@ export const App: React.FC = () => {
 
   // Backup Import
   const handleImportBackup = async (jsonString: string) => {
+    type ImportErrorKind =
+      | 'invalid_json'
+      | 'invalid_structure'
+      | 'auth_failed'
+      | 'dexie_failed'
+      | 'storage_failed'
+      | 'account_changed';
+
+    class BackupImportError extends Error {
+      kind: ImportErrorKind;
+      cause?: unknown;
+      constructor(kind: ImportErrorKind, message: string, cause?: unknown) {
+        super(message);
+        this.kind = kind;
+        this.cause = cause;
+      }
+    }
+
+    const isPlainObject = (val: unknown): val is Record<string, unknown> =>
+      typeof val === 'object' && val !== null && !Array.isArray(val);
+
     try {
-      const data = JSON.parse(jsonString);
-      if (data.user) {
-        setUser(data.user);
-        await db.user.put(data.user);
+      // 1. Parse and validate entire backup before any writes
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(jsonString);
+      } catch {
+        throw new BackupImportError(
+          'invalid_json',
+          'Invalid backup JSON format. Please select a valid JSON backup file.'
+        );
       }
-      if (data.challenge) {
-        setChallenge(data.challenge);
-        await db.challenges.put(data.challenge);
+
+      if (!isPlainObject(parsed)) {
+        throw new BackupImportError(
+          'invalid_structure',
+          'Invalid backup structure: root JSON value must be an object.'
+        );
       }
-      if (data.hydration) {
-        setHydration(data.hydration);
-        await db.hydration.bulkPut(data.hydration);
+
+      const data = parsed;
+      const knownKeys = [
+        'user',
+        'challenge',
+        'hydration',
+        'subjects',
+        'habits',
+        'rewards',
+        'lifetimeXp',
+      ];
+      const hasKnownField = knownKeys.some((key) => key in data);
+      if (!hasKnownField) {
+        throw new BackupImportError(
+          'invalid_structure',
+          'Invalid backup structure: no recognized backup fields found.'
+        );
       }
-      if (data.subjects) {
-        setSubjects(data.subjects);
-        await db.subjects.bulkPut(data.subjects);
+
+      if (data.user !== undefined && data.user !== null) {
+        if (
+          !isPlainObject(data.user) ||
+          typeof data.user.name !== 'string' ||
+          data.user.name.trim().length === 0
+        ) {
+          throw new BackupImportError(
+            'invalid_structure',
+            'Invalid backup structure: user profile must include a valid name.'
+          );
+        }
       }
-      if (data.habits) {
-        setHabits(data.habits);
-        await db.habits.bulkPut(data.habits);
+
+      if (data.challenge !== undefined && data.challenge !== null) {
+        if (
+          !isPlainObject(data.challenge) ||
+          typeof data.challenge.id !== 'string' ||
+          data.challenge.id.trim().length === 0
+        ) {
+          throw new BackupImportError(
+            'invalid_structure',
+            'Invalid backup structure: challenge must include a valid id.'
+          );
+        }
       }
-      if (data.rewards) {
-        setRewards(data.rewards);
-        await db.rewards.bulkPut(data.rewards);
+
+      if (data.hydration !== undefined && data.hydration !== null) {
+        if (!Array.isArray(data.hydration)) {
+          throw new BackupImportError(
+            'invalid_structure',
+            'Invalid backup structure: hydration must be an array.'
+          );
+        }
+        for (const item of data.hydration) {
+          if (
+            !isPlainObject(item) ||
+            typeof item.id !== 'number' ||
+            !Number.isFinite(item.id)
+          ) {
+            throw new BackupImportError(
+              'invalid_structure',
+              'Invalid backup structure: each hydration record must have a finite numeric id.'
+            );
+          }
+        }
       }
-      if (typeof data.lifetimeXp === 'number') {
-        setLifetimeXp(data.lifetimeXp);
-        localStorage.setItem('cozy_lifetime_xp', String(data.lifetimeXp));
+
+      if (data.subjects !== undefined && data.subjects !== null) {
+        if (!Array.isArray(data.subjects)) {
+          throw new BackupImportError(
+            'invalid_structure',
+            'Invalid backup structure: subjects must be an array.'
+          );
+        }
+        for (const item of data.subjects) {
+          if (
+            !isPlainObject(item) ||
+            typeof item.id !== 'string' ||
+            item.id.trim().length === 0
+          ) {
+            throw new BackupImportError(
+              'invalid_structure',
+              'Invalid backup structure: each study subject must have a valid id.'
+            );
+          }
+        }
       }
+
+      if (data.habits !== undefined && data.habits !== null) {
+        if (!Array.isArray(data.habits)) {
+          throw new BackupImportError(
+            'invalid_structure',
+            'Invalid backup structure: habits must be an array.'
+          );
+        }
+        for (const item of data.habits) {
+          if (
+            !isPlainObject(item) ||
+            typeof item.id !== 'string' ||
+            item.id.trim().length === 0
+          ) {
+            throw new BackupImportError(
+              'invalid_structure',
+              'Invalid backup structure: each habit must have a valid id.'
+            );
+          }
+        }
+      }
+
+      if (data.rewards !== undefined && data.rewards !== null) {
+        if (!Array.isArray(data.rewards)) {
+          throw new BackupImportError(
+            'invalid_structure',
+            'Invalid backup structure: rewards must be an array.'
+          );
+        }
+        for (const item of data.rewards) {
+          if (
+            !isPlainObject(item) ||
+            typeof item.id !== 'string' ||
+            item.id.trim().length === 0
+          ) {
+            throw new BackupImportError(
+              'invalid_structure',
+              'Invalid backup structure: each reward must have a valid id.'
+            );
+          }
+        }
+      }
+
+      if (data.lifetimeXp !== undefined && data.lifetimeXp !== null) {
+        if (
+          typeof data.lifetimeXp !== 'number' ||
+          !Number.isFinite(data.lifetimeXp) ||
+          data.lifetimeXp < 0
+        ) {
+          throw new BackupImportError(
+            'invalid_structure',
+            'Invalid backup structure: lifetimeXp must be a non-negative finite number.'
+          );
+        }
+      }
+
+      // Resolve the active user ID, falling back to the persisted Supabase session
+      // when offline so local backup restore works without network connectivity.
+      const resolveOfflineSafeUserId = async (): Promise<string | null> => {
+        try {
+          return await getCurrentUserId();
+        } catch {
+          try {
+            const { user: sessionUser } = await getActiveSession();
+            return sessionUser?.id ?? null;
+          } catch {
+            return null;
+          }
+        }
+      };
+
+      // 2. Authenticate and capture userId before opening the Dexie transaction
+      const userId = await resolveOfflineSafeUserId();
+
+      if (!userId) {
+        throw new BackupImportError(
+          'auth_failed',
+          'Authentication failed: please sign in before importing a backup.'
+        );
+      }
+
+      if (activeUserIdRef.current !== null && activeUserIdRef.current !== userId) {
+        throw new BackupImportError(
+          'account_changed',
+          'Account changed before import could begin. Please try again.'
+        );
+      }
+
+      // Prepare account-owned payloads (always overriding any backup userId)
+      const accountProfile: UserProfile | null = data.user
+        ? { ...(data.user as unknown as UserProfile), userId }
+        : null;
+
+      const accountChallenge: ChallengeCommitment | null = data.challenge
+        ? { ...(data.challenge as unknown as ChallengeCommitment), userId }
+        : null;
+
+      const accountHydration: HydrationGlass[] | null = Array.isArray(data.hydration)
+        ? (data.hydration as unknown as HydrationGlass[]).map((glass) => ({
+            ...glass,
+            userId,
+          }))
+        : null;
+
+      const accountSubjects: StudySubject[] | null = Array.isArray(data.subjects)
+        ? (data.subjects as unknown as StudySubject[]).map((subject) => ({
+            ...subject,
+            userId,
+          }))
+        : null;
+
+      const accountHabits: HabitItem[] | null = Array.isArray(data.habits)
+        ? (data.habits as unknown as HabitItem[]).map((habit) => ({
+            ...habit,
+            userId,
+          }))
+        : null;
+
+      const accountRewards: RewardVaultItem[] | null = Array.isArray(data.rewards)
+        ? (data.rewards as unknown as RewardVaultItem[]).map((reward) => ({
+            ...reward,
+            userId,
+          }))
+        : null;
+
+      const validatedLifetimeXp: number | null =
+        typeof data.lifetimeXp === 'number' ? data.lifetimeXp : null;
+
+      // Snapshots of prior records for compensating rollback if localStorage fails
+      let prevUser: UserProfile | undefined;
+      let prevChallenges: ChallengeCommitment[] = [];
+      let prevHydration: HydrationGlass[] = [];
+      let prevSubjects: StudySubject[] = [];
+      let prevHabits: HabitItem[] = [];
+      let prevPendingSync: PendingHabitSyncItem[] = [];
+      let prevRewards: RewardVaultItem[] = [];
+
+      const isUuid = (val: string) =>
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
+      const kolkataToday = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Kolkata',
+      }).format(new Date());
+      const nowIso = new Date().toISOString();
+
+      // 3. Single atomic Dexie read-write transaction (IndexedDB operations only)
+      try {
+        await db.transaction(
+          'rw',
+          [
+            db.userById,
+            db.challengesByUser,
+            db.hydrationByUser,
+            db.subjectsByUser,
+            db.habitsByUser,
+            db.pendingHabitSyncByUser,
+            db.rewardsByUser,
+          ],
+          async () => {
+            if (accountProfile) {
+              if (validatedLifetimeXp !== null) {
+                prevUser = await db.userById.get(userId);
+              }
+              await db.userById.put(accountProfile);
+            }
+            if (accountChallenge) {
+              if (validatedLifetimeXp !== null) {
+                prevChallenges = await db.challengesByUser
+                  .where('userId')
+                  .equals(userId)
+                  .toArray();
+              }
+              await db.challengesByUser.put(accountChallenge);
+            }
+            if (accountHydration) {
+              if (validatedLifetimeXp !== null) {
+                prevHydration = await db.hydrationByUser
+                  .where('userId')
+                  .equals(userId)
+                  .toArray();
+              }
+              await db.hydrationByUser.bulkPut(accountHydration);
+            }
+            if (accountSubjects) {
+              if (validatedLifetimeXp !== null) {
+                prevSubjects = await db.subjectsByUser
+                  .where('userId')
+                  .equals(userId)
+                  .toArray();
+              }
+              await db.subjectsByUser.bulkPut(accountSubjects);
+            }
+            if (accountHabits) {
+              if (validatedLifetimeXp !== null) {
+                prevHabits = await db.habitsByUser
+                  .where('userId')
+                  .equals(userId)
+                  .toArray();
+              }
+
+              const existingQueueItems = await db.pendingHabitSyncByUser
+                .where('userId')
+                .equals(userId)
+                .toArray();
+
+              if (validatedLifetimeXp !== null) {
+                prevPendingSync = existingQueueItems;
+              }
+
+              const existingQueueByBackupId = new Map(
+                existingQueueItems.map((q) => [q.backupHabitId, q])
+              );
+
+              const queueItemsToWrite: PendingHabitSyncItem[] = accountHabits.map(
+                (habit) => {
+                  const existing = existingQueueByBackupId.get(habit.id);
+                  if (existing) {
+                    const nextStatus: PendingHabitSyncItem['syncStatus'] =
+                      existing.syncStatus === 'pending_completion'
+                        ? 'pending_completion'
+                        : 'pending_create';
+
+                    return {
+                      ...existing,
+                      habit,
+                      syncStatus: nextStatus,
+                      needsCompletionSync:
+                        existing.needsCompletionSync || Boolean(habit.isCompleted),
+                      lastError: undefined,
+                      updatedAt: nowIso,
+                    };
+                  }
+
+                  return {
+                    userId,
+                    backupHabitId: habit.id,
+                    cloudHabitId: isUuid(habit.id) ? habit.id : crypto.randomUUID(),
+                    habit,
+                    syncStatus: 'pending_create',
+                    needsCompletionSync: Boolean(habit.isCompleted),
+                    syncDate: kolkataToday,
+                    createdAt: nowIso,
+                    updatedAt: nowIso,
+                  };
+                }
+              );
+
+              await db.habitsByUser.bulkPut(accountHabits);
+              if (queueItemsToWrite.length > 0) {
+                await db.pendingHabitSyncByUser.bulkPut(queueItemsToWrite);
+              }
+            }
+            if (accountRewards) {
+              if (validatedLifetimeXp !== null) {
+                prevRewards = await db.rewardsByUser
+                  .where('userId')
+                  .equals(userId)
+                  .toArray();
+              }
+              await db.rewardsByUser.bulkPut(accountRewards);
+            }
+          }
+        );
+      } catch (err) {
+        console.error('IndexedDB backup import transaction failed:', err);
+        throw new BackupImportError(
+          'dexie_failed',
+          'Database error while restoring backup. No local database changes were saved.'
+        );
+      }
+
+      // 4. Persist lifetimeXp to localStorage after Dexie transaction succeeds
+      if (validatedLifetimeXp !== null) {
+        try {
+          localStorage.setItem(
+            `cozy_lifetime_xp_${userId}`,
+            String(validatedLifetimeXp)
+          );
+        } catch (storageErr) {
+          console.error('localStorage write failed during backup import:', storageErr);
+          // Compensating rollback of IndexedDB changes for this user
+          let rollbackSucceeded = true;
+          try {
+            await db.transaction(
+              'rw',
+              [
+                db.userById,
+                db.challengesByUser,
+                db.hydrationByUser,
+                db.subjectsByUser,
+                db.habitsByUser,
+                db.pendingHabitSyncByUser,
+                db.rewardsByUser,
+              ],
+              async () => {
+                if (accountProfile) {
+                  if (prevUser) {
+                    await db.userById.put(prevUser);
+                  } else {
+                    await db.userById.delete(userId);
+                  }
+                }
+                if (accountChallenge) {
+                  await db.challengesByUser.where('userId').equals(userId).delete();
+                  if (prevChallenges.length > 0) {
+                    await db.challengesByUser.bulkPut(prevChallenges);
+                  }
+                }
+                if (accountHydration) {
+                  await db.hydrationByUser.where('userId').equals(userId).delete();
+                  if (prevHydration.length > 0) {
+                    await db.hydrationByUser.bulkPut(prevHydration);
+                  }
+                }
+                if (accountSubjects) {
+                  await db.subjectsByUser.where('userId').equals(userId).delete();
+                  if (prevSubjects.length > 0) {
+                    await db.subjectsByUser.bulkPut(prevSubjects);
+                  }
+                }
+                if (accountHabits) {
+                  await db.habitsByUser.where('userId').equals(userId).delete();
+                  if (prevHabits.length > 0) {
+                    await db.habitsByUser.bulkPut(prevHabits);
+                  }
+                  await db.pendingHabitSyncByUser
+                    .where('userId')
+                    .equals(userId)
+                    .delete();
+                  if (prevPendingSync.length > 0) {
+                    await db.pendingHabitSyncByUser.bulkPut(prevPendingSync);
+                  }
+                }
+                if (accountRewards) {
+                  await db.rewardsByUser.where('userId').equals(userId).delete();
+                  if (prevRewards.length > 0) {
+                    await db.rewardsByUser.bulkPut(prevRewards);
+                  }
+                }
+              }
+            );
+          } catch (rollbackErr) {
+            rollbackSucceeded = false;
+            console.error('Compensating Dexie rollback failed:', rollbackErr);
+          }
+          throw new BackupImportError(
+            'storage_failed',
+            rollbackSucceeded
+              ? 'Could not save XP to local storage. Database changes were rolled back.'
+              : 'Could not save XP to local storage, and automatic database rollback failed. Your local database may contain inconsistent data. Please contact support before retrying.',
+            storageErr
+          );
+        }
+      }
+
+      // 5. Guard against account switching before updating React state
+      const currentUserId = await resolveOfflineSafeUserId();
+      if (
+        !isMountedRef.current ||
+        !currentUserId ||
+        currentUserId !== userId ||
+        activeUserIdRef.current !== userId
+      ) {
+        throw new BackupImportError(
+          'account_changed',
+          'Account changed during import. UI state was not updated.'
+        );
+      }
+
+      // 6. Update React state and apply preferences only after all persistence succeeds
+      if (accountProfile) {
+        setUser(accountProfile);
+        try {
+          sounds.setEnabled(accountProfile.soundEnabled);
+          if (accountProfile.soundStyle) {
+            sounds.setStyle(accountProfile.soundStyle);
+          }
+          haptic.setEnabled(accountProfile.vibrationEnabled);
+          if (accountProfile.theme === 'dark_forest') {
+            document.documentElement.classList.add('dark');
+          } else {
+            document.documentElement.classList.remove('dark');
+          }
+        } catch (prefErr) {
+          console.warn('Failed to apply imported preferences:', prefErr);
+        }
+      }
+      if (accountChallenge) {
+        setChallenge(accountChallenge);
+      }
+      if (accountHydration) {
+        setHydration(accountHydration);
+      }
+      if (accountSubjects) {
+        setSubjects(accountSubjects);
+      }
+      if (accountHabits) {
+        setHabits(accountHabits);
+      }
+      if (accountRewards) {
+        setRewards(accountRewards);
+      }
+      if (validatedLifetimeXp !== null) {
+        setLifetimeXp(validatedLifetimeXp);
+      }
+
+      // 7. Best-effort cloud sync for imported habits (never rolls back local restore)
+      if (accountHabits && accountHabits.length > 0) {
+        const isBackupStale = () =>
+          !isMountedRef.current || activeUserIdRef.current !== userId;
+
+        try {
+          const syncResult = await syncPendingHabitQueue(userId, isBackupStale);
+
+          const postSyncUserId = await resolveOfflineSafeUserId();
+          if (
+            !isMountedRef.current ||
+            !postSyncUserId ||
+            postSyncUserId !== userId ||
+            activeUserIdRef.current !== userId
+          ) {
+            return;
+          }
+
+          const refreshedHabits = await db.habitsByUser
+            .where('userId')
+            .equals(userId)
+            .toArray();
+
+          if (!isBackupStale()) {
+            setHabits(refreshedHabits);
+          }
+
+          if (syncResult.abortedDueToAccountSwitch) {
+            alert(
+              'Backup restored locally, but cloud habit sync could not complete right now. Your habits remain queued to sync when online.'
+            );
+            return;
+          }
+
+          if (syncResult.failedCount > 0) {
+            alert(
+              `Backup restored locally, but ${syncResult.failedCount} of ${syncResult.total} habit(s) could not sync to the cloud yet. They remain queued to sync when online.`
+            );
+            return;
+          }
+        } catch (syncErr) {
+          console.warn('Post-import habit cloud sync failed:', syncErr);
+          if (!isBackupStale()) {
+            alert(
+              'Backup restored locally, but cloud habit sync could not complete right now. Your habits remain queued to sync when online.'
+            );
+          }
+          return;
+        }
+      }
+
       alert('Backup restored successfully!');
-    } catch {
-      alert('Invalid backup JSON format.');
+    } catch (error) {
+      if (error instanceof BackupImportError) {
+        console.error(`Backup import error (${error.kind}):`, error.message);
+        alert(error.message);
+      } else {
+        console.error('Unexpected backup import error:', error);
+        alert('Backup import failed due to an unexpected error.');
+      }
     }
   };
 
   // Reset Everything
   const handleResetAllData = async () => {
-    localStorage.clear();
-    await db.delete();
-    window.location.reload();
+    try {
+      const userId = await getCurrentUserId();
+
+      if (!userId) {
+        throw new Error('No authenticated user found.');
+      }
+
+      // First reset cloud data. If this fails, local data must remain untouched.
+      await resetUserCloudData();
+
+      // Then remove only this user's local tracking data.
+      await db.transaction(
+        'rw',
+        [
+          db.challengesByUser,
+          db.hydrationByUser,
+          db.subjectsByUser,
+          db.habitsByUser,
+          db.pendingHabitSyncByUser,
+          db.rewardsByUser,
+          db.chatMessagesByUser,
+          db.dailyReportsByUser,
+        ],
+        async () => {
+          await db.challengesByUser.where('userId').equals(userId).delete();
+          await db.hydrationByUser.where('userId').equals(userId).delete();
+          await db.subjectsByUser.where('userId').equals(userId).delete();
+          await db.habitsByUser.where('userId').equals(userId).delete();
+          await db.pendingHabitSyncByUser.where('userId').equals(userId).delete();
+          await db.rewardsByUser.where('userId').equals(userId).delete();
+          await db.chatMessagesByUser.where('userId').equals(userId).delete();
+          await db.dailyReportsByUser.where('userId').equals(userId).delete();
+        }
+      );
+
+      // Clear only this account's tracking-related local values.
+      localStorage.removeItem(`cozy_lifetime_xp_${userId}`);
+      localStorage.removeItem(`cozy_claimed_today_xp_${userId}`);
+      localStorage.removeItem(`cozy_streak_${userId}`);
+
+      // Preserve profile, preferences, AI settings, and authentication.
+      window.location.reload();
+    } catch (error) {
+      console.error('Failed to reset account data:', error);
+      alert('Could not reset your data. Please try again.');
+    }
   };
 
   // Unlock Screen
@@ -446,8 +1467,11 @@ export const App: React.FC = () => {
     sounds.playClick();
     haptic.light();
     const { error } = await signOutUser();
+    ++loadRequestIdRef.current;
+    activeUserIdRef.current = null;
+    clearAccountState();
     setAuthSession(null);
-    setCurrentTab('home');
+    setIsLoading(false);
     if (error) {
       setAuthError(error);
     } else {
@@ -604,6 +1628,7 @@ export const App: React.FC = () => {
           <JourneyPage
             challenge={challenge}
             rewards={rewards}
+            habits={habits}
             lifetimeXp={lifetimeXp}
             currentStreak={streak}
             currentRank={getCurrentRank()}

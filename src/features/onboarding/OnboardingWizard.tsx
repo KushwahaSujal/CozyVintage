@@ -3,6 +3,7 @@ import { CozyMascot } from '../../components/mascot/CozyMascot';
 import { sounds } from '../../services/audio/soundEffects';
 import { haptic } from '../../services/haptic/hapticFeedback';
 import { resizeImageToDataUrl } from '../../utils/imageUtils';
+import { getTodayISTDate } from '../../utils/dateUtils';
 import { Sparkles, ArrowRight, Check, Heart, Shield, Camera, Trash2 } from 'lucide-react';
 import type { UserProfile, ChallengeCommitment } from '../../types';
 
@@ -135,7 +136,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ onComplete, 
           ? 'Complete Transformation'
           : 'Personal Journey',
       durationDays: duration,
-      startDate: new Date().toISOString().split('T')[0],
+      startDate: getTodayISTDate(),
       currentDay: 1,
       status: 'active',
     };

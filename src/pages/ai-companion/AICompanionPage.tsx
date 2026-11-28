@@ -25,6 +25,8 @@ import { searchImages } from '../../services/image-search/imageSearchService';
 import { speechService } from '../../services/speech/speechService';
 import { sounds } from '../../services/audio/soundEffects';
 import { haptic } from '../../services/haptic/hapticFeedback';
+import { getCurrentUserId } from '../../services/supabase/habitService';
+import { getActiveSession } from '../../services/supabase/supabaseClient';
 import type { ChatMessage, ImageSearchResult, AISettings } from '../../types';
 
 interface AICompanionPageProps {
@@ -33,6 +35,96 @@ interface AICompanionPageProps {
   totalStudyMinutes: number;
   completionRate: number;
   onBack?: () => void;
+}
+
+function renderInlineMarkdown(text: string): React.ReactNode[] {
+  const tokens = text.split(/(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g);
+  return tokens.map((token, idx) => {
+    if (token.startsWith('**') && token.endsWith('**') && token.length > 4) {
+      return <strong key={idx} className="font-semibold">{token.slice(2, -2)}</strong>;
+    }
+    if (token.startsWith('*') && token.endsWith('*') && token.length > 2) {
+      return <em key={idx} className="italic">{token.slice(1, -1)}</em>;
+    }
+    if (token.startsWith('`') && token.endsWith('`') && token.length > 2) {
+      return (
+        <code
+          key={idx}
+          className="px-1 py-0.5 rounded bg-cozy-parchmentDark/50 dark:bg-darkSurface-bg font-mono text-[11px]"
+        >
+          {token.slice(1, -1)}
+        </code>
+      );
+    }
+    return <React.Fragment key={idx}>{token}</React.Fragment>;
+  });
+}
+
+function renderFormattedMarkdown(content: string): React.ReactNode[] {
+  const segments = content.split(/(```[\s\S]*?```)/g);
+  const nodes: React.ReactNode[] = [];
+
+  segments.forEach((segment, segIdx) => {
+    if (segment.startsWith('```') && segment.endsWith('```')) {
+      const inner = segment.slice(3, -3).replace(/^[a-zA-Z0-9_-]+\n/, '');
+      nodes.push(
+        <pre
+          key={`code-${segIdx}`}
+          className="p-2.5 rounded-xl bg-cozy-forestDark text-cozy-ivory font-mono text-[11px] overflow-x-auto my-1"
+        >
+          <code>{inner.trimEnd()}</code>
+        </pre>
+      );
+      return;
+    }
+
+    const lines = segment.split('\n');
+    lines.forEach((line, lineIdx) => {
+      const key = `${segIdx}-${lineIdx}`;
+      const trimmed = line.trim();
+      if (!trimmed) return;
+
+      if (trimmed.startsWith('### ')) {
+        nodes.push(
+          <h4 key={key} className="font-serif font-bold text-sm text-cozy-forest dark:text-cozy-softGold pt-1">
+            {renderInlineMarkdown(trimmed.slice(4))}
+          </h4>
+        );
+      } else if (trimmed.startsWith('## ')) {
+        nodes.push(
+          <h3 key={key} className="font-serif font-bold text-base text-cozy-forest dark:text-cozy-softGold pt-1">
+            {renderInlineMarkdown(trimmed.slice(3))}
+          </h3>
+        );
+      } else if (trimmed.startsWith('> ')) {
+        nodes.push(
+          <blockquote
+            key={key}
+            className="pl-2.5 border-l-2 border-cozy-gold/60 text-cozy-brown dark:text-darkSurface-textMuted italic"
+          >
+            {renderInlineMarkdown(trimmed.slice(2))}
+          </blockquote>
+        );
+      } else if (/^\d+\.\s+/.test(trimmed)) {
+        nodes.push(
+          <div key={key} className="pl-1">
+            {renderInlineMarkdown(trimmed)}
+          </div>
+        );
+      } else if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
+        nodes.push(
+          <div key={key} className="pl-2 flex gap-1.5">
+            <span>•</span>
+            <span>{renderInlineMarkdown(trimmed.slice(2))}</span>
+          </div>
+        );
+      } else {
+        nodes.push(<p key={key}>{renderInlineMarkdown(trimmed)}</p>);
+      }
+    });
+  });
+
+  return nodes;
 }
 
 export const AICompanionPage: React.FC<AICompanionPageProps> = ({
@@ -50,18 +142,53 @@ export const AICompanionPage: React.FC<AICompanionPageProps> = ({
 
   // Settings Modal
   const [showSettingsModal, setShowSettingsModal] = useState<boolean>(false);
-  const [aiSettings, setAiSettings] = useState<AISettings>(() => {
-    const saved = localStorage.getItem('cozy_vintage_ai_settings');
-    return saved
-      ? JSON.parse(saved)
-      : {
-          provider: 'gemini',
-          geminiApiKey: '',
-          openaiApiKey: '',
-          defaultMode: 'balanced',
-          selectedModel: 'gemini-1.5-flash',
-        };
+  const [aiSettings, setAiSettings] = useState<AISettings>({
+    provider: 'gemini',
+    geminiApiKey: '',
+    openaiApiKey: '',
+    defaultMode: 'balanced',
+    selectedModel: 'gemini-1.5-flash',
   });
+
+  const resolveSessionUserId = async (): Promise<string | null> => {
+    try {
+      return await getCurrentUserId();
+    } catch {
+      try {
+        const { user: sessionUser } = await getActiveSession();
+        return sessionUser?.id ?? null;
+      } catch {
+        return null;
+      }
+    }
+  };
+
+  useEffect(() => {
+    let isMounted = true;
+
+    async function loadAISettings() {
+      try {
+        const userId = await resolveSessionUserId();
+
+        if (!userId || !isMounted) return;
+
+        const storageKey = `cozy_vintage_ai_settings_${userId}`;
+        const saved = localStorage.getItem(storageKey);
+
+        if (saved && isMounted) {
+          setAiSettings(JSON.parse(saved));
+        }
+      } catch (error) {
+        console.error('Failed to load AI settings:', error);
+      }
+    }
+
+    loadAISettings();
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
 
   // Chat Messages
   const [messages, setMessages] = useState<ChatMessage[]>([
@@ -157,11 +284,29 @@ I can explain complex concepts step-by-step, review programming algorithms, help
     }
   };
 
-  const handleSaveSettings = (newSettings: AISettings) => {
-    setAiSettings(newSettings);
-    localStorage.setItem('cozy_vintage_ai_settings', JSON.stringify(newSettings));
-    setShowSettingsModal(false);
-    sounds.playFanfare();
+  const handleSaveSettings = async (newSettings: AISettings) => {
+    try {
+      const userId = await resolveSessionUserId();
+
+      if (!userId) {
+        alert('Could not save AI settings: please sign in first.');
+        return;
+      }
+
+      const storageKey = `cozy_vintage_ai_settings_${userId}`;
+
+      localStorage.setItem(
+        storageKey,
+        JSON.stringify(newSettings)
+      );
+
+      setAiSettings(newSettings);
+      setShowSettingsModal(false);
+      sounds.playFanfare();
+    } catch (error) {
+      console.error('Failed to save AI settings:', error);
+      alert('Failed to save AI settings. Please try again.');
+    }
   };
 
   const handleImageSearchSubmit = async (e: React.FormEvent) => {
@@ -318,14 +463,21 @@ I can explain complex concepts step-by-step, review programming algorithms, help
                     )}
 
                     {/* Markdown / Text formatted content */}
-                    <div className="whitespace-pre-wrap font-sans text-xs">
-                      {msg.content}
+                    <div className="font-sans text-xs space-y-1.5 leading-relaxed">
+                      {renderFormattedMarkdown(msg.content)}
                     </div>
 
                     {/* Audio read-aloud and copy buttons */}
                     {isAssistant && (
                       <div className="flex items-center justify-between mt-2 pt-1.5 border-t border-cozy-gold/15 text-[10px] text-cozy-brown dark:text-darkSurface-textMuted">
-                        <span>{msg.timestamp}</span>
+                        <span>
+                          {msg.timestamp}
+                          {msg.provider && (
+                            <span className="ml-1.5 opacity-75">
+                              • {msg.provider === 'local_companion' ? 'Offline Companion' : msg.provider === 'gemini' ? 'Gemini' : 'OpenAI'}
+                            </span>
+                          )}
+                        </span>
                         <div className="flex items-center space-x-1.5">
                           <button
                             type="button"

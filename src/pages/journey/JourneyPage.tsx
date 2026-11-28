@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Trophy,
   Gift,
@@ -16,11 +16,19 @@ import { sounds } from '../../services/audio/soundEffects';
 import { haptic } from '../../services/haptic/hapticFeedback';
 import { fireCelebrationConfetti, fireGoldenSparkles } from '../../utils/confetti';
 import { RANKS } from '../../services/database/db';
-import type { ChallengeCommitment, RewardVaultItem, RankInfo } from '../../types';
+import { getHabitLogsInRange } from '../../services/supabase/habitService';
+import {
+  addDaysToDateString,
+  formatShortDate,
+  getTodayISTDate,
+  isHabitScheduledOnDate,
+} from '../../utils/dateUtils';
+import type { ChallengeCommitment, RewardVaultItem, RankInfo, HabitItem } from '../../types';
 
 interface JourneyPageProps {
   challenge: ChallengeCommitment;
   rewards: RewardVaultItem[];
+  habits?: HabitItem[];
   lifetimeXp: number;
   currentStreak: number;
   currentRank: RankInfo;
@@ -32,6 +40,7 @@ interface JourneyPageProps {
 export const JourneyPage: React.FC<JourneyPageProps> = ({
   challenge,
   rewards,
+  habits = [],
   lifetimeXp,
   currentStreak,
   currentRank,
@@ -44,6 +53,103 @@ export const JourneyPage: React.FC<JourneyPageProps> = ({
   const [newTitle, setNewTitle] = useState<string>('');
   const [newSubtitle, setNewSubtitle] = useState<string>('');
   const [newStreakReq, setNewStreakReq] = useState<number>(15);
+  const [logsByDate, setLogsByDate] = useState<Record<string, string[]>>({});
+  const [isLoadingLogs, setIsLoadingLogs] = useState<boolean>(false);
+  const [selectedDay, setSelectedDay] = useState<number>(challenge.currentDay);
+  const [selectedPhase, setSelectedPhase] = useState<number>(() =>
+    Math.floor(Math.max(0, challenge.currentDay - 1) / 30)
+  );
+
+  const todayDate = getTodayISTDate();
+  const totalPhases = Math.max(1, Math.ceil(challenge.durationDays / 30));
+
+  useEffect(() => {
+    setSelectedDay(challenge.currentDay);
+    setSelectedPhase(Math.floor(Math.max(0, challenge.currentDay - 1) / 30));
+  }, [challenge.currentDay, challenge.durationDays]);
+
+  useEffect(() => {
+    if (activeSubTab !== 'calendar') return;
+
+    let cancelled = false;
+    setIsLoadingLogs(true);
+
+    getHabitLogsInRange(challenge.startDate, todayDate)
+      .then((result) => {
+        if (!cancelled) {
+          setLogsByDate(result);
+        }
+      })
+      .catch((err) => {
+        console.warn('Could not load historical habit logs for calendar:', err);
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsLoadingLogs(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSubTab, challenge.startDate, todayDate]);
+
+  const calendarDays = useMemo(() => {
+    return Array.from({ length: challenge.durationDays }, (_, idx) => {
+      const dayNum = idx + 1;
+      const dateStr = addDaysToDateString(challenge.startDate, idx);
+      const isToday = dayNum === challenge.currentDay;
+      const isPast = dayNum < challenge.currentDay;
+
+      const scheduledHabits = habits.filter((h) => isHabitScheduledOnDate(h, dateStr));
+      const completedIds = isToday
+        ? habits.filter((h) => h.isCompleted).map((h) => h.id)
+        : logsByDate[dateStr] ?? [];
+
+      const completedCount = completedIds.length;
+      const scheduledCount = scheduledHabits.length;
+
+      let status: 'completed' | 'partial' | 'missed' | 'today_pending' | 'upcoming' = 'upcoming';
+      if (isToday) {
+        if (completedCount > 0 && (scheduledCount === 0 || completedCount >= scheduledCount)) {
+          status = 'completed';
+        } else if (completedCount > 0) {
+          status = 'partial';
+        } else {
+          status = 'today_pending';
+        }
+      } else if (isPast) {
+        if (completedCount > 0 && (scheduledCount === 0 || completedCount >= scheduledCount)) {
+          status = 'completed';
+        } else if (completedCount > 0) {
+          status = 'partial';
+        } else {
+          status = 'missed';
+        }
+      }
+
+      return {
+        dayNum,
+        dateStr,
+        shortDate: formatShortDate(dateStr),
+        isToday,
+        isPast,
+        status,
+        completedIds,
+        completedCount,
+        scheduledCount,
+      };
+    });
+  }, [challenge.durationDays, challenge.startDate, challenge.currentDay, habits, logsByDate]);
+
+  const visibleDays = useMemo(() => {
+    if (selectedPhase === -1) return calendarDays;
+    const startIdx = selectedPhase * 30;
+    return calendarDays.slice(startIdx, startIdx + 30);
+  }, [calendarDays, selectedPhase]);
+
+  const selectedDayInfo =
+    calendarDays.find((d) => d.dayNum === selectedDay) ?? calendarDays[0];
 
   const handleClaim = (reward: RewardVaultItem) => {
     sounds.playFanfare();
@@ -108,7 +214,7 @@ export const JourneyPage: React.FC<JourneyPageProps> = ({
               </span>
             </div>
             <div className="text-[10px] text-cozy-sageLight font-semibold">
-              {challenge.durationDays - challenge.currentDay} days remaining
+              {Math.max(0, challenge.durationDays - challenge.currentDay)} days remaining
             </div>
           </div>
         </div>
@@ -172,6 +278,24 @@ export const JourneyPage: React.FC<JourneyPageProps> = ({
               <p className="text-xs text-cozy-brown dark:text-darkSurface-textMuted">
                 Celebrate your discipline streaks with real guilt-free treats!
               </p>
+              <div className="flex flex-wrap gap-2 mt-1.5 text-[10px] font-semibold">
+                <span className="px-2 py-0.5 rounded-full bg-cozy-sage/20 text-cozy-forestDark dark:text-cozy-ivory">
+                  {rewards.filter((r) => r.status === 'claimed').length} Claimed
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-800 dark:text-amber-200">
+                  {
+                    rewards.filter(
+                      (r) =>
+                        r.status !== 'claimed' &&
+                        (currentStreak >= r.streakRequirement || r.status === 'unlocked')
+                    ).length
+                  }{' '}
+                  Unlocked
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-cozy-parchmentDark/50 dark:bg-darkSurface-border text-cozy-brown dark:text-darkSurface-textMuted">
+                  {rewards.length} Total
+                </span>
+              </div>
             </div>
 
             <button
@@ -277,28 +401,67 @@ export const JourneyPage: React.FC<JourneyPageProps> = ({
           </div>
 
           {/* Current Rank Banner */}
-          <div className="bg-gradient-to-r from-cozy-parchment to-cozy-parchmentDark dark:from-darkSurface-card dark:to-darkSurface-bg p-4 rounded-2xl border border-cozy-gold flex items-center justify-between shadow-cozy">
-            <div className="flex items-center space-x-3">
-              <span className="text-4xl">{currentRank.badge}</span>
-              <div>
-                <div className="text-[10px] uppercase font-bold text-cozy-gold tracking-wider">
-                  Current Tier
+          {(() => {
+            const currentIdx = RANKS.findIndex((r) => r.tier === currentRank.tier);
+            const nextRank = currentIdx >= 0 && currentIdx < RANKS.length - 1 ? RANKS[currentIdx + 1] : null;
+            const span = nextRank ? Math.max(1, nextRank.minXp - currentRank.minXp) : 1;
+            const rankPct = nextRank
+              ? Math.min(100, Math.max(0, Math.round(((lifetimeXp - currentRank.minXp) / span) * 100)))
+              : 100;
+
+            return (
+              <div className="bg-gradient-to-r from-cozy-parchment to-cozy-parchmentDark dark:from-darkSurface-card dark:to-darkSurface-bg p-4 rounded-2xl border border-cozy-gold shadow-cozy space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center space-x-3">
+                    <span className="text-4xl">{currentRank.badge}</span>
+                    <div>
+                      <div className="text-[10px] uppercase font-bold text-cozy-gold tracking-wider">
+                        Current Tier
+                      </div>
+                      <div className="font-serif font-bold text-lg text-cozy-forest dark:text-cozy-ivory">
+                        {currentRank.tier} Scholar
+                      </div>
+                      <div className="text-xs text-cozy-brown dark:text-darkSurface-textMuted">
+                        {lifetimeXp.toLocaleString()} Lifetime Claimed XP
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="text-right max-w-[140px]">
+                    <span className="text-xs font-serif italic text-cozy-forestDark dark:text-cozy-sageLight font-semibold">
+                      "{currentRank.quote}"
+                    </span>
+                  </div>
                 </div>
-                <div className="font-serif font-bold text-lg text-cozy-forest dark:text-cozy-ivory">
-                  {currentRank.tier} Scholar
-                </div>
-                <div className="text-xs text-cozy-brown dark:text-darkSurface-textMuted">
-                  {lifetimeXp.toLocaleString()} Lifetime Claimed XP
+
+                {/* Next Rank Progress */}
+                <div className="pt-2 border-t border-cozy-gold/25">
+                  {nextRank ? (
+                    <>
+                      <div className="flex items-center justify-between text-[11px] mb-1">
+                        <span className="font-semibold text-cozy-forestDark dark:text-cozy-ivory">
+                          Next: {nextRank.badge} {nextRank.tier}
+                        </span>
+                        <span className="text-cozy-brown dark:text-darkSurface-textMuted">
+                          {Math.max(0, nextRank.minXp - lifetimeXp).toLocaleString()} XP to go ({rankPct}%)
+                        </span>
+                      </div>
+                      <div className="w-full h-2 bg-white/60 dark:bg-darkSurface-bg rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-cozy-gold rounded-full transition-all duration-500"
+                          style={{ width: `${rankPct}%` }}
+                        />
+                      </div>
+                    </>
+                  ) : (
+                    <div className="text-[11px] font-semibold text-cozy-gold text-center">
+                      Maximum Tier Achieved — Grandmaster!
+                    </div>
+                  )}
                 </div>
               </div>
-            </div>
-
-            <div className="text-right">
-              <span className="text-xs font-serif italic text-cozy-forestDark dark:text-cozy-sageLight font-semibold">
-                "{currentRank.quote}"
-              </span>
-            </div>
-          </div>
+            );
+          })()}
 
           {/* Ranks Ladder List */}
           <div className="space-y-2.5">
@@ -349,18 +512,67 @@ export const JourneyPage: React.FC<JourneyPageProps> = ({
       {/* 5. SUBTAB: CHALLENGE CALENDAR */}
       {activeSubTab === 'calendar' && (
         <div className="space-y-4">
-          <div>
-            <h3 className="font-serif font-bold text-base text-cozy-forest dark:text-cozy-ivory">
-              Challenge Calendar
-            </h3>
-            <p className="text-xs text-cozy-brown dark:text-darkSurface-textMuted">
-              Visualizing every day of your {challenge.durationDays}-day commitment.
-            </p>
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="font-serif font-bold text-base text-cozy-forest dark:text-cozy-ivory">
+                Challenge Calendar
+              </h3>
+              <p className="text-xs text-cozy-brown dark:text-darkSurface-textMuted">
+                Visualizing every day of your {challenge.durationDays}-day commitment.
+              </p>
+            </div>
+            {isLoadingLogs && (
+              <span className="text-[10px] text-cozy-brown dark:text-darkSurface-textMuted animate-pulse">
+                Syncing logs...
+              </span>
+            )}
           </div>
 
-          <div className="bg-cozy-parchment/70 dark:bg-darkSurface-card border border-cozy-gold/30 rounded-3xl p-5 shadow-cozy">
+          <div className="bg-cozy-parchment/70 dark:bg-darkSurface-card border border-cozy-gold/30 rounded-3xl p-4 sm:p-5 shadow-cozy space-y-4">
+            {/* Phase / Range Selector for full 120-day navigation */}
+            {challenge.durationDays > 30 && (
+              <div className="flex flex-wrap gap-1.5">
+                {Array.from({ length: totalPhases }, (_, phaseIdx) => {
+                  const startDay = phaseIdx * 30 + 1;
+                  const endDay = Math.min(challenge.durationDays, (phaseIdx + 1) * 30);
+                  const isActive = selectedPhase === phaseIdx;
+                  return (
+                    <button
+                      key={phaseIdx}
+                      type="button"
+                      onClick={() => {
+                        sounds.playClick();
+                        setSelectedPhase(phaseIdx);
+                      }}
+                      className={`px-2.5 py-1 rounded-xl text-[11px] font-serif font-semibold transition-all ${
+                        isActive
+                          ? 'bg-cozy-forest text-white shadow-sm'
+                          : 'bg-cozy-ivory/70 dark:bg-darkSurface-bg/60 text-cozy-brown dark:text-darkSurface-textMuted hover:text-cozy-forest'
+                      }`}
+                    >
+                      Days {startDay}–{endDay}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => {
+                    sounds.playClick();
+                    setSelectedPhase(-1);
+                  }}
+                  className={`px-2.5 py-1 rounded-xl text-[11px] font-serif font-semibold transition-all ${
+                    selectedPhase === -1
+                      ? 'bg-cozy-forest text-white shadow-sm'
+                      : 'bg-cozy-ivory/70 dark:bg-darkSurface-bg/60 text-cozy-brown dark:text-darkSurface-textMuted hover:text-cozy-forest'
+                  }`}
+                >
+                  All ({challenge.durationDays})
+                </button>
+              </div>
+            )}
+
             {/* Legend */}
-            <div className="flex items-center justify-around text-[10px] font-semibold text-cozy-brown dark:text-darkSurface-textMuted pb-3 mb-3 border-b border-cozy-gold/20">
+            <div className="flex flex-wrap items-center justify-around gap-2 text-[10px] font-semibold text-cozy-brown dark:text-darkSurface-textMuted pb-3 border-b border-cozy-gold/20">
               <span className="flex items-center gap-1.5">
                 <span className="w-3 h-3 rounded-md bg-cozy-forest" /> Completed
               </span>
@@ -368,36 +580,97 @@ export const JourneyPage: React.FC<JourneyPageProps> = ({
                 <span className="w-3 h-3 rounded-md bg-amber-500" /> Partial
               </span>
               <span className="flex items-center gap-1.5">
+                <span className="w-3 h-3 rounded-md bg-rose-200 dark:bg-rose-900/60 border border-rose-400/60" /> Missed
+              </span>
+              <span className="flex items-center gap-1.5">
                 <span className="w-3 h-3 rounded-md bg-cozy-parchmentDark/70 dark:bg-darkSurface-border" /> Upcoming
               </span>
             </div>
 
-            {/* Matrix of Days (up to 30 or 60 visible slots) */}
-            <div className="grid grid-cols-6 sm:grid-cols-10 gap-2">
-              {Array.from({ length: Math.min(60, challenge.durationDays) }).map((_, idx) => {
-                const dayNum = idx + 1;
-                const isPast = dayNum < challenge.currentDay;
-                const isToday = dayNum === challenge.currentDay;
+            {/* Matrix of Days */}
+            <div className="grid grid-cols-5 sm:grid-cols-6 gap-2">
+              {visibleDays.map((day) => {
+                const isSelected = selectedDay === day.dayNum;
+
+                const statusClass =
+                  day.status === 'completed'
+                    ? 'bg-cozy-forest border-cozy-forest text-white'
+                    : day.status === 'partial'
+                    ? 'bg-amber-500 border-amber-600 text-white'
+                    : day.status === 'missed'
+                    ? 'bg-rose-100/70 dark:bg-rose-950/30 border-rose-300/60 dark:border-rose-800/50 text-rose-700 dark:text-rose-300'
+                    : day.status === 'today_pending'
+                    ? 'bg-cozy-gold/25 border-cozy-gold text-cozy-forestDark dark:text-cozy-ivory'
+                    : 'bg-cozy-ivory/50 dark:bg-darkSurface-bg/50 border-cozy-parchmentDark/30 text-cozy-brown/60 dark:text-darkSurface-textMuted/60';
 
                 return (
-                  <div
-                    key={dayNum}
-                    className={`h-11 rounded-xl flex flex-col items-center justify-center border text-xs font-medium transition-all ${
-                      isToday
-                        ? 'border-cozy-gold bg-cozy-gold/25 ring-2 ring-cozy-gold font-bold scale-105 shadow-sm'
-                        : isPast
-                        ? 'bg-cozy-sage/30 border-cozy-sage/50 text-cozy-forestDark dark:text-cozy-ivory'
-                        : 'bg-cozy-ivory/50 dark:bg-darkSurface-bg/50 border-cozy-parchmentDark/30 text-cozy-brown/60 dark:text-darkSurface-textMuted/60'
-                    }`}
+                  <button
+                    key={day.dayNum}
+                    type="button"
+                    onClick={() => {
+                      sounds.playClick();
+                      setSelectedDay(day.dayNum);
+                    }}
+                    className={`h-13 py-1.5 rounded-xl flex flex-col items-center justify-center border text-xs font-medium transition-all ${statusClass} ${
+                      day.isToday ? 'ring-2 ring-cozy-gold font-bold shadow-sm' : ''
+                    } ${isSelected ? 'ring-2 ring-cozy-forestDark dark:ring-cozy-ivory scale-[1.03]' : ''}`}
                   >
-                    <span className="text-[11px]">D{dayNum}</span>
-                    <span className="text-[9px]">
-                      {isToday ? 'Today' : isPast ? '✓' : '—'}
+                    <span className="text-[11px] leading-tight">D{day.dayNum}</span>
+                    <span className="text-[9px] opacity-85 leading-tight">{day.shortDate}</span>
+                    <span className="text-[9px] leading-tight mt-0.5">
+                      {day.status === 'completed'
+                        ? '✓'
+                        : day.status === 'partial'
+                        ? `${day.completedCount}/${day.scheduledCount || '?'}`
+                        : day.isToday
+                        ? 'Today'
+                        : day.status === 'missed'
+                        ? '✕'
+                        : '—'}
                     </span>
-                  </div>
+                  </button>
                 );
               })}
             </div>
+
+            {/* Selected Day Detail Card */}
+            {selectedDayInfo && (
+              <div className="mt-2 pt-3 border-t border-cozy-gold/20 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs">
+                <div>
+                  <div className="font-serif font-bold text-cozy-forestDark dark:text-cozy-ivory">
+                    Day {selectedDayInfo.dayNum} • {selectedDayInfo.shortDate} ({selectedDayInfo.dateStr})
+                    {selectedDayInfo.isToday && (
+                      <span className="ml-2 text-[10px] bg-cozy-gold text-white px-2 py-0.5 rounded-full">
+                        Today
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[11px] text-cozy-brown dark:text-darkSurface-textMuted mt-0.5">
+                    {selectedDayInfo.status === 'upcoming'
+                      ? 'Scheduled ahead — stay consistent!'
+                      : selectedDayInfo.scheduledCount > 0
+                      ? `${selectedDayInfo.completedCount} of ${selectedDayInfo.scheduledCount} scheduled habit(s) completed.`
+                      : `${selectedDayInfo.completedCount} habit(s) completed on this day.`}
+                  </div>
+                </div>
+
+                {selectedDayInfo.completedIds.length > 0 && habits.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {selectedDayInfo.completedIds.map((hid) => {
+                      const matched = habits.find((h) => h.id === hid);
+                      return (
+                        <span
+                          key={hid}
+                          className="text-[10px] bg-cozy-forest/15 dark:bg-cozy-forest/30 text-cozy-forestDark dark:text-cozy-ivory px-2 py-0.5 rounded-full"
+                        >
+                          {matched ? `${matched.icon} ${matched.name}` : 'Completed Habit'}
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}

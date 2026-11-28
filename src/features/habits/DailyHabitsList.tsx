@@ -24,6 +24,65 @@ interface DailyHabitsListProps {
   onDeleteHabit: (id: string) => void;
 }
 
+const isHabitScheduledToday = (habit: HabitItem): boolean => {
+  const today = new Date();
+  const todayDay = today.getDay();
+
+  // Daily habits are always scheduled
+  if (habit.frequency === 'daily') {
+    return true;
+  }
+
+
+  // Monday to Friday
+  if (habit.frequency === 'weekdays') {
+    return todayDay >= 1 && todayDay <= 5;
+  }
+
+  // Custom selected weekdays
+  if (
+    habit.selectedDays &&
+    habit.selectedDays.length > 0
+  ) {
+    return habit.selectedDays.includes(todayDay);
+  }
+
+  // Custom interval schedule
+  if (habit.intervalDays && habit.intervalDays > 0) {
+    const startDateString =
+      habit.startsOn ??
+      (() => {
+        const date = new Date(habit.createdAt);
+        return [
+          date.getFullYear(),
+          String(date.getMonth() + 1).padStart(2, '0'),
+          String(date.getDate()).padStart(2, '0'),
+        ].join('-');
+      })();
+
+    const [year, month, day] = startDateString
+      .split('-')
+      .map(Number);
+
+    const startDate = Date.UTC(year, month - 1, day);
+
+    const todayDate = Date.UTC(
+      today.getFullYear(),
+      today.getMonth(),
+      today.getDate()
+    );
+
+    const differenceInDays =
+      Math.floor((todayDate - startDate) / 86400000);
+
+    if (differenceInDays < 0) return false;
+
+    return differenceInDays % habit.intervalDays === 0;
+  }
+
+  return false;
+};
+
 export const DailyHabitsList: React.FC<DailyHabitsListProps> = ({
   habits,
   onToggleHabit,
@@ -36,7 +95,12 @@ export const DailyHabitsList: React.FC<DailyHabitsListProps> = ({
   const [newHabitTarget, setNewHabitTarget] = useState<string>('20 mins');
   const [newHabitXp, setNewHabitXp] = useState<number>(15);
 
-  const completedCount = habits.filter((h) => h.isCompleted).length;
+  const [newHabitFrequency, setNewHabitFrequency] = useState<HabitItem['frequency']>('daily');
+  const [newHabitSelectedDays, setNewHabitSelectedDays] = useState<number[]>([]);
+  const [newHabitIntervalDays, setNewHabitIntervalDays] = useState<number>(2);
+
+  // Used to distinguish custom selected weekdays from an interval schedule
+  const [newHabitCustomType, setNewHabitCustomType] = useState<'selected_days' | 'interval'>('selected_days');
 
   const handleToggle = (habit: HabitItem) => {
     if (!habit.isCompleted) {
@@ -54,11 +118,35 @@ export const DailyHabitsList: React.FC<DailyHabitsListProps> = ({
     e.preventDefault();
     if (!newHabitName.trim()) return;
 
+    // Validate custom selected days
+    if (
+      newHabitFrequency === 'custom' &&
+      newHabitCustomType === 'selected_days' &&
+      newHabitSelectedDays.length === 0
+    ) {
+      alert('Please select at least one day.');
+      return;
+    }
+
     const item: HabitItem = {
       id: `h_${Date.now()}`,
       name: newHabitName.trim(),
       category: newHabitCategory,
-      frequency: 'daily',
+
+      frequency: newHabitFrequency,
+
+      selectedDays:
+        newHabitFrequency === 'custom' &&
+          newHabitCustomType === 'selected_days'
+          ? newHabitSelectedDays
+          : undefined,
+
+      intervalDays:
+        newHabitFrequency === 'custom' &&
+          newHabitCustomType === 'interval'
+          ? newHabitIntervalDays
+          : undefined,
+
       targetValue: newHabitTarget,
       isCompleted: false,
       streak: 1,
@@ -68,8 +156,19 @@ export const DailyHabitsList: React.FC<DailyHabitsListProps> = ({
     };
 
     onAddHabit(item);
+
+    // Reset form
     setNewHabitName('');
+    setNewHabitCategory('lifestyle');
+    setNewHabitTarget('20 mins');
+    setNewHabitXp(15);
+    setNewHabitFrequency('daily');
+    setNewHabitSelectedDays([]);
+    setNewHabitIntervalDays(2);
+    setNewHabitCustomType('selected_days');
+
     setShowAddModal(false);
+
     sounds.playFanfare();
     haptic.celebrate();
   };
@@ -89,6 +188,9 @@ export const DailyHabitsList: React.FC<DailyHabitsListProps> = ({
     }
   };
 
+  const todaysHabits = habits.filter(isHabitScheduledToday);
+  const completedCount = todaysHabits.filter((h) => h.isCompleted).length;
+
   return (
     <div className="bg-cozy-parchment/65 dark:bg-darkSurface-card border border-cozy-gold/30 dark:border-darkSurface-border rounded-3xl p-5 shadow-cozy transition-all">
       {/* Header */}
@@ -97,7 +199,7 @@ export const DailyHabitsList: React.FC<DailyHabitsListProps> = ({
           <h3 className="font-serif font-bold text-base text-cozy-forest dark:text-cozy-ivory flex items-center gap-1.5">
             Daily Missions & Habits
             <span className="text-[11px] font-sans bg-cozy-sage/20 text-cozy-sageDark dark:text-cozy-sage px-2 py-0.5 rounded-full font-semibold">
-              {completedCount} / {habits.length} Done
+              {completedCount} / {todaysHabits.length} Done
             </span>
           </h3>
           <p className="text-[11px] text-cozy-brown dark:text-darkSurface-textMuted">
@@ -120,14 +222,13 @@ export const DailyHabitsList: React.FC<DailyHabitsListProps> = ({
 
       {/* Habit Items Grid / List */}
       <div className="space-y-2.5">
-        {habits.map((habit) => (
+        {todaysHabits.map((habit) => (
           <div
             key={habit.id}
-            className={`group p-3 rounded-2xl border transition-all duration-200 flex items-center justify-between ${
-              habit.isCompleted
+            className={`group p-3 rounded-2xl border transition-all duration-200 flex items-center justify-between ${habit.isCompleted
                 ? 'bg-cozy-sage/15 dark:bg-cozy-sage/20 border-cozy-sage/60 dark:border-cozy-sage/40'
                 : 'bg-cozy-ivory/80 dark:bg-darkSurface-bg/70 border-cozy-gold/25 dark:border-darkSurface-border hover:border-cozy-gold/50'
-            }`}
+              }`}
           >
             {/* Left toggle & info */}
             <div
@@ -135,22 +236,20 @@ export const DailyHabitsList: React.FC<DailyHabitsListProps> = ({
               onClick={() => handleToggle(habit)}
             >
               <div
-                className={`w-6 h-6 rounded-lg border flex items-center justify-center transition-all ${
-                  habit.isCompleted
+                className={`w-6 h-6 rounded-lg border flex items-center justify-center transition-all ${habit.isCompleted
                     ? 'bg-cozy-forest text-white border-cozy-forest'
                     : 'border-cozy-gold/50 bg-white/70 dark:bg-darkSurface-card'
-                }`}
+                  }`}
               >
                 {habit.isCompleted && <Check size={14} strokeWidth={3} />}
               </div>
 
               <div>
                 <div
-                  className={`text-xs font-semibold font-serif transition-colors ${
-                    habit.isCompleted
+                  className={`text-xs font-semibold font-serif transition-colors ${habit.isCompleted
                       ? 'line-through text-cozy-brown/70 dark:text-darkSurface-textMuted'
                       : 'text-cozy-forestDark dark:text-cozy-ivory'
-                  }`}
+                    }`}
                 >
                   {habit.name}
                 </div>
@@ -170,11 +269,10 @@ export const DailyHabitsList: React.FC<DailyHabitsListProps> = ({
             {/* Right side: XP badge & delete */}
             <div className="flex items-center space-x-2">
               <span
-                className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                  habit.isCompleted
+                className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${habit.isCompleted
                     ? 'bg-cozy-sage/30 text-cozy-sageDark dark:text-cozy-sage'
                     : 'bg-cozy-gold/15 text-cozy-gold'
-                }`}
+                  }`}
               >
                 +{habit.xp} XP
               </span>
@@ -250,6 +348,99 @@ export const DailyHabitsList: React.FC<DailyHabitsListProps> = ({
                     className="w-full mt-1 px-3 py-2 rounded-xl border border-cozy-gold/40 bg-white dark:bg-darkSurface-bg text-xs"
                   />
                 </div>
+              </div>
+
+              {/* Habit Schedule */}
+              <div className="space-y-3 pt-1">
+                <label className="block text-xs font-semibold">
+                  Habit Schedule
+                </label>
+
+                <select
+                  value={newHabitFrequency}
+                  onChange={(e) =>
+                    setNewHabitFrequency(e.target.value as HabitItem['frequency'])
+                  }
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-cozy-gold/40 bg-white dark:bg-darkSurface-bg text-xs"
+                >
+                  <option value="daily">Every Day</option>
+                  <option value="weekdays">Weekdays (Monday - Friday)</option>
+                  <option value="custom">Custom Schedule</option>
+                </select>
+
+                {newHabitFrequency === 'custom' && (
+                  <div className="space-y-3">
+                    <select
+                      value={newHabitCustomType}
+                      onChange={(e) =>
+                        setNewHabitCustomType(
+                          e.target.value as 'selected_days' | 'interval'
+                        )
+                      }
+                      className="w-full mt-1 px-3 py-2 rounded-xl border border-cozy-gold/40 bg-white dark:bg-darkSurface-bg text-xs"
+                    >
+                      <option value="selected_days">Selected Days</option>
+                      <option value="interval">Every N Days</option>
+                    </select>
+
+                    {newHabitCustomType === 'selected_days' && (
+                      <div className="flex flex-wrap gap-2">
+                        {[
+                          { label: 'Sun', value: 0 },
+                          { label: 'Mon', value: 1 },
+                          { label: 'Tue', value: 2 },
+                          { label: 'Wed', value: 3 },
+                          { label: 'Thu', value: 4 },
+                          { label: 'Fri', value: 5 },
+                          { label: 'Sat', value: 6 },
+                        ].map((day) => (
+                          <button
+                            key={day.value}
+                            type="button"
+                            onClick={() => {
+                              setNewHabitSelectedDays((prev) =>
+                                prev.includes(day.value)
+                                  ? prev.filter((d) => d !== day.value)
+                                  : [...prev, day.value]
+                              );
+                            }}
+                            className={`rounded-lg px-2.5 py-1.5 text-xs font-medium border transition-colors ${newHabitSelectedDays.includes(day.value)
+                                ? 'bg-cozy-forest text-white border-cozy-forest'
+                                : 'bg-white/70 dark:bg-darkSurface-bg border-cozy-gold/40 text-cozy-brownDark dark:text-darkSurface-text hover:border-cozy-gold'
+                              }`}
+                          >
+                            {day.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {newHabitCustomType === 'interval' && (
+                      <div>
+                        <label className="block text-xs mb-1 font-semibold">
+                          Repeat every
+                        </label>
+
+                        <input
+                          type="number"
+                          min="1"
+                          max="365"
+                          value={newHabitIntervalDays}
+                          onChange={(e) =>
+                            setNewHabitIntervalDays(
+                              Math.max(1, Math.min(365, Number(e.target.value) || 1))
+                            )
+                          }
+                          className="w-full mt-1 px-3 py-2 rounded-xl border border-cozy-gold/40 bg-white dark:bg-darkSurface-bg text-xs"
+                        />
+
+                        <p className="text-[11px] text-cozy-brown/70 dark:text-darkSurface-textMuted mt-1">
+                          Example: 2 means the habit repeats every 2 days.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
 

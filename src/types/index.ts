@@ -28,6 +28,7 @@ export interface UserProfile {
   soundStyle?: 'vintage_bell' | 'cozy_nature' | 'retro_arcade';
   vibrationEnabled: boolean;
   theme: 'vintage' | 'dark_forest';
+  userId?: string;
 }
 
 export interface ChallengeCommitment {
@@ -37,6 +38,7 @@ export interface ChallengeCommitment {
   startDate: string; // ISO
   currentDay: number;
   status: 'active' | 'completed' | 'paused';
+  userId?: string;
 }
 
 export interface HydrationGlass {
@@ -46,6 +48,7 @@ export interface HydrationGlass {
   isFilled: boolean;
   filledAt?: string;
   xp: number; // 5
+  userId?: string;
 }
 
 export interface StudySubject {
@@ -58,6 +61,7 @@ export interface StudySubject {
   xp: number; // 25
   icon: string;
   category: string;
+  userId?: string;
 }
 
 export interface HabitItem {
@@ -72,6 +76,10 @@ export interface HabitItem {
   xp: number;
   icon: string;
   createdAt: string;
+  selectedDays?: number[];
+  intervalDays?: number;
+  startsOn?: string;
+  userId?: string;
 }
 
 export interface RankInfo {
@@ -95,6 +103,7 @@ export interface RewardVaultItem {
   claimedAt?: string;
   category: 'food' | 'treat' | 'leisure';
   isCustom?: boolean;
+  userId?: string;
 }
 
 export interface DailyWisdomQuote {
@@ -116,6 +125,7 @@ export interface ChatMessage {
   thinkingMode?: 'fast' | 'balanced' | 'deep';
   reasoningSteps?: string[];
   provider?: 'gemini' | 'openai' | 'local_companion';
+  userId?: string;
 }
 
 export interface ImageSearchResult {
@@ -140,6 +150,7 @@ export interface DailySnapshot {
   xpClaimed: number;
   streakDay: number;
   note?: string;
+  userId?: string;
 }
 
 export interface AISettings {
@@ -148,4 +159,18 @@ export interface AISettings {
   openaiApiKey: string;
   defaultMode: 'fast' | 'balanced' | 'deep';
   selectedModel: string;
+  userId?: string;
+}
+
+export interface PendingHabitSyncItem {
+  userId: string;
+  backupHabitId: string;
+  cloudHabitId: string;
+  habit: HabitItem;
+  syncStatus: 'pending_create' | 'pending_completion' | 'failed';
+  needsCompletionSync: boolean;
+  syncDate: string;
+  lastError?: string;
+  createdAt: string;
+  updatedAt: string;
 }

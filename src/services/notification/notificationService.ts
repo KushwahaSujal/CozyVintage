@@ -50,21 +50,23 @@ export const PERSONALITY_DIALOGUES = {
 class NotificationService {
   private inAppQueue: InAppNotification[] = [];
   private listeners: ((notifications: InAppNotification[]) => void)[] = [];
+  private activeUserId: string | null = null;
 
   constructor() {
-    this.initDefaultNotification();
+    this.inAppQueue = [];
   }
 
-  private initDefaultNotification() {
-    this.inAppQueue = [
-      {
-        id: 'welcome_note',
-        title: 'Cozy Vintage Companion',
-        message: 'Welcome to your mindful sanctuary. Tap any glass or habit to begin today’s journey!',
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        type: 'wisdom',
-      },
-    ];
+  public setActiveUser(userId: string | null): void {
+    if (this.activeUserId !== userId) {
+      this.activeUserId = userId;
+      this.inAppQueue = [];
+      this.notifyListeners();
+    }
+  }
+
+  public reset(): void {
+    this.inAppQueue = [];
+    this.notifyListeners();
   }
 
   public subscribe(cb: (list: InAppNotification[]) => void) {
@@ -87,7 +89,16 @@ class NotificationService {
     return false;
   }
 
-  public pushReminder(title: string, message: string, type: 'reminder' | 'celebration' | 'wisdom' = 'reminder') {
+  public pushReminder(
+    userId: string,
+    title: string,
+    message: string,
+    type: 'reminder' | 'celebration' | 'wisdom' = 'reminder'
+  ) {
+    if (!this.activeUserId || userId !== this.activeUserId) {
+      return;
+    }
+
     const item: InAppNotification = {
       id: `notif_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
       title,
