@@ -34,6 +34,14 @@ interface HomePageProps {
   streak: number;
   onToggleHydration: (id: number) => void;
   onUpdateSubjectTime: (id: string, seconds: number, isCompleted: boolean) => void;
+  onAddSubject: (subject: StudySubject) => void;
+  onUpdateSubjectTarget: (
+    id: string,
+    targetMinutes: number,
+    name?: string,
+    scheduledTime?: string
+  ) => void;
+  onDeleteSubject: (id: string) => void;
   onToggleHabit: (id: string) => void;
   onAddHabit: (habit: HabitItem) => void;
   onDeleteHabit: (id: string) => void;
@@ -55,6 +63,9 @@ export const HomePage: React.FC<HomePageProps> = ({
   streak,
   onToggleHydration,
   onUpdateSubjectTime,
+  onAddSubject,
+  onUpdateSubjectTarget,
+  onDeleteSubject,
   onToggleHabit,
   onAddHabit,
   onDeleteHabit,
@@ -228,10 +239,13 @@ export const HomePage: React.FC<HomePageProps> = ({
         onToggleGlass={onToggleHydration}
       />
 
-      {/* 5. Study Room (4 Subjects × 1 Hour = 4 Hours) */}
+      {/* 5. Study Room */}
       <StudyRoom
         subjects={subjects}
         onUpdateSubjectTime={onUpdateSubjectTime}
+        onAddSubject={onAddSubject}
+        onUpdateSubjectTarget={onUpdateSubjectTarget}
+        onDeleteSubject={onDeleteSubject}
       />
 
       {/* 6. Custom Daily Habits & Missions */}

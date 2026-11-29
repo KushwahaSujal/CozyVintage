@@ -13,6 +13,7 @@ import {
   Lightbulb,
   Edit2,
   Plus,
+  Trash2,
 } from 'lucide-react';
 import { sounds } from '../../services/audio/soundEffects';
 import { haptic } from '../../services/haptic/hapticFeedback';
@@ -22,16 +23,35 @@ import type { StudySubject } from '../../types';
 interface StudyRoomProps {
   subjects: StudySubject[];
   onUpdateSubjectTime: (id: string, seconds: number, isCompleted: boolean) => void;
+  onAddSubject?: (subject: StudySubject) => void;
+  onUpdateSubjectTarget?: (
+    id: string,
+    targetMinutes: number,
+    name?: string,
+    scheduledTime?: string
+  ) => void;
+  onDeleteSubject?: (id: string) => void;
 }
 
 export const StudyRoom: React.FC<StudyRoomProps> = ({
   subjects,
   onUpdateSubjectTime,
+  onAddSubject,
+  onUpdateSubjectTarget,
+  onDeleteSubject,
 }) => {
   const [activeSubjectId, setActiveSubjectId] = useState<string>('maths');
   const [isRunning, setIsRunning] = useState<boolean>(false);
   const [showManualModal, setShowManualModal] = useState<boolean>(false);
   const [manualMinutesInput, setManualMinutesInput] = useState<string>('30');
+  const [showAddSubjectModal, setShowAddSubjectModal] = useState<boolean>(false);
+  const [newSubjectName, setNewSubjectName] = useState<string>('');
+  const [newSubjectMinutes, setNewSubjectMinutes] = useState<number>(60);
+  const [newSubjectSchedule, setNewSubjectSchedule] = useState<string>('Flexible');
+  const [showEditTargetModal, setShowEditTargetModal] = useState<boolean>(false);
+  const [editSubjectName, setEditSubjectName] = useState<string>('');
+  const [editSubjectMinutes, setEditSubjectMinutes] = useState<number>(60);
+  const [editSubjectSchedule, setEditSubjectSchedule] = useState<string>('');
 
   const currentSubject = subjects.find((s) => s.id === activeSubjectId) || subjects[0];
   const lastTickMsRef = useRef<number | null>(null);
@@ -120,6 +140,55 @@ export const StudyRoom: React.FC<StudyRoomProps> = ({
     setShowManualModal(false);
   };
 
+  const handleCreateSubject = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newSubjectName.trim() || !onAddSubject) return;
+    sounds.playFanfare();
+    haptic.light();
+    const id = `sub_${Date.now()}`;
+    const safeMinutes = Math.max(5, Math.min(480, Math.round(newSubjectMinutes || 60)));
+    const newSub: StudySubject = {
+      id,
+      name: newSubjectName.trim(),
+      targetMinutes: safeMinutes,
+      actualSecondsStudied: 0,
+      scheduledTime: newSubjectSchedule.trim() || 'Flexible',
+      isCompleted: false,
+      xp: 25,
+      icon: '📖',
+      category: 'custom',
+    };
+    onAddSubject(newSub);
+    setActiveSubjectId(id);
+    setNewSubjectName('');
+    setNewSubjectMinutes(60);
+    setNewSubjectSchedule('Flexible');
+    setShowAddSubjectModal(false);
+  };
+
+  const openEditTargetModal = () => {
+    if (!currentSubject) return;
+    sounds.playClick();
+    setEditSubjectName(currentSubject.name);
+    setEditSubjectMinutes(currentSubject.targetMinutes);
+    setEditSubjectSchedule(currentSubject.scheduledTime);
+    setShowEditTargetModal(true);
+  };
+
+  const handleSaveSubjectTarget = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentSubject || !onUpdateSubjectTarget) return;
+    sounds.playFanfare();
+    haptic.light();
+    onUpdateSubjectTarget(
+      currentSubject.id,
+      editSubjectMinutes,
+      editSubjectName,
+      editSubjectSchedule
+    );
+    setShowEditTargetModal(false);
+  };
+
   // Helper icon mapper
   const getSubjectIcon = (id: string) => {
     switch (id) {
@@ -178,13 +247,27 @@ export const StudyRoom: React.FC<StudyRoomProps> = ({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowManualModal(true)}
-          className="text-xs text-cozy-brown dark:text-darkSurface-textMuted hover:text-cozy-forest flex items-center gap-1 bg-cozy-ivory dark:bg-darkSurface-bg px-2.5 py-1.5 rounded-xl border border-cozy-gold/30"
-        >
-          <Edit2 size={12} /> Log Manual
-        </button>
+        <div className="flex items-center gap-1.5">
+          {onAddSubject && (
+            <button
+              type="button"
+              onClick={() => {
+                sounds.playClick();
+                setShowAddSubjectModal(true);
+              }}
+              className="text-xs bg-cozy-forest hover:bg-cozy-forestDark text-white px-2.5 py-1.5 rounded-xl shadow-xs flex items-center gap-1 font-semibold cursor-pointer"
+            >
+              <Plus size={13} /> Subject
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowManualModal(true)}
+            className="text-xs text-cozy-brown dark:text-darkSurface-textMuted hover:text-cozy-forest flex items-center gap-1 bg-cozy-ivory dark:bg-darkSurface-bg px-2.5 py-1.5 rounded-xl border border-cozy-gold/30 cursor-pointer"
+          >
+            <Edit2 size={12} /> Log
+          </button>
+        </div>
       </div>
 
       {/* 4 Subjects Selector Tabs */}
@@ -305,8 +388,20 @@ export const StudyRoom: React.FC<StudyRoomProps> = ({
           {formatTimer(currentSubject.actualSecondsStudied)}
         </div>
 
-        <div className="text-[11px] font-semibold text-cozy-brown dark:text-darkSurface-textMuted mb-4">
-          Target: {currentSubject.targetMinutes} minutes (25 XP reward)
+        <div className="text-[11px] font-semibold text-cozy-brown dark:text-darkSurface-textMuted mb-4 flex items-center justify-center gap-2">
+          <span>
+            Target: {currentSubject.targetMinutes} minutes ({currentSubject.xp} XP reward)
+          </span>
+          {onUpdateSubjectTarget && (
+            <button
+              type="button"
+              onClick={openEditTargetModal}
+              title="Edit subject name & target time"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-cozy-parchment dark:bg-darkSurface-card border border-cozy-gold/30 text-[10px] text-cozy-forest dark:text-cozy-softGold hover:border-cozy-gold cursor-pointer"
+            >
+              <Edit2 size={10} /> Set Time
+            </button>
+          )}
         </div>
 
         {/* Action Controls */}
@@ -377,6 +472,152 @@ export const StudyRoom: React.FC<StudyRoomProps> = ({
               </button>
             </div>
           </div>
+        </div>
+      )}
+      {/* Add Subject Modal */}
+      {showAddSubjectModal && (
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4">
+          <form
+            onSubmit={handleCreateSubject}
+            className="bg-cozy-ivory dark:bg-darkSurface-card border border-cozy-gold rounded-3xl p-6 max-w-sm w-full shadow-cozy-lg animate-fadeIn space-y-3"
+          >
+            <h4 className="font-serif font-bold text-lg text-cozy-forest dark:text-cozy-ivory">
+              Add Study Subject
+            </h4>
+
+            <div>
+              <label className="text-xs font-semibold">Subject Name</label>
+              <input
+                type="text"
+                required
+                placeholder="e.g. Physics / Coding / History"
+                value={newSubjectName}
+                onChange={(e) => setNewSubjectName(e.target.value)}
+                className="w-full mt-1 px-3 py-2 rounded-xl border border-cozy-gold/40 bg-white dark:bg-darkSurface-bg text-xs"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="text-xs font-semibold">Target Minutes</label>
+                <input
+                  type="number"
+                  min={5}
+                  max={480}
+                  required
+                  value={newSubjectMinutes}
+                  onChange={(e) => setNewSubjectMinutes(parseInt(e.target.value, 10) || 60)}
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-cozy-gold/40 bg-white dark:bg-darkSurface-bg text-xs"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-semibold">Time Slot (Optional)</label>
+                <input
+                  type="text"
+                  placeholder="e.g. 5:00 PM – 6:00 PM"
+                  value={newSubjectSchedule}
+                  onChange={(e) => setNewSubjectSchedule(e.target.value)}
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-cozy-gold/40 bg-white dark:bg-darkSurface-bg text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end space-x-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowAddSubjectModal(false)}
+                className="px-4 py-2 rounded-xl text-xs text-cozy-brown dark:text-darkSurface-textMuted"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="bg-cozy-forest hover:bg-cozy-forestDark text-white px-5 py-2 rounded-xl text-xs font-semibold font-serif shadow-sm cursor-pointer"
+              >
+                Add Subject
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Edit Subject Target Time Modal */}
+      {showEditTargetModal && (
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveSubjectTarget}
+            className="bg-cozy-ivory dark:bg-darkSurface-card border border-cozy-gold rounded-3xl p-6 max-w-sm w-full shadow-cozy-lg animate-fadeIn space-y-3"
+          >
+            <div className="flex items-center justify-between">
+              <h4 className="font-serif font-bold text-lg text-cozy-forest dark:text-cozy-ivory">
+                Edit Subject & Target Time
+              </h4>
+              {onDeleteSubject && subjects.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDeleteSubject(currentSubject.id);
+                    setShowEditTargetModal(false);
+                  }}
+                  title="Delete subject"
+                  className="text-red-500 hover:text-red-600 p-1.5 rounded-xl hover:bg-red-500/10 cursor-pointer"
+                >
+                  <Trash2 size={15} />
+                </button>
+              )}
+            </div>
+
+            <div>
+              <label className="text-xs font-semibold">Subject Name</label>
+              <input
+                type="text"
+                required
+                value={editSubjectName}
+                onChange={(e) => setEditSubjectName(e.target.value)}
+                className="w-full mt-1 px-3 py-2 rounded-xl border border-cozy-gold/40 bg-white dark:bg-darkSurface-bg text-xs"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="text-xs font-semibold">Study Goal (Minutes)</label>
+                <input
+                  type="number"
+                  min={5}
+                  max={480}
+                  required
+                  value={editSubjectMinutes}
+                  onChange={(e) => setEditSubjectMinutes(parseInt(e.target.value, 10) || 60)}
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-cozy-gold/40 bg-white dark:bg-darkSurface-bg text-xs"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-semibold">Time Slot</label>
+                <input
+                  type="text"
+                  value={editSubjectSchedule}
+                  onChange={(e) => setEditSubjectSchedule(e.target.value)}
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-cozy-gold/40 bg-white dark:bg-darkSurface-bg text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end space-x-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowEditTargetModal(false)}
+                className="px-4 py-2 rounded-xl text-xs text-cozy-brown dark:text-darkSurface-textMuted"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="bg-cozy-forest hover:bg-cozy-forestDark text-white px-5 py-2 rounded-xl text-xs font-semibold font-serif shadow-sm cursor-pointer"
+              >
+                Save Goal
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

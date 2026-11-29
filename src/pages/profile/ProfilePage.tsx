@@ -18,6 +18,7 @@ import {
   Play,
   LogOut,
   Bell,
+  FileText,
 } from 'lucide-react';
 import { sounds, type SoundStyle } from '../../services/audio/soundEffects';
 import { haptic } from '../../services/haptic/hapticFeedback';
@@ -26,13 +27,29 @@ import {
   type ReminderPreferences,
 } from '../../services/notification/notificationService';
 import { getTodayISTDate } from '../../utils/dateUtils';
+import { downloadPersonalJourneyReport } from '../../utils/reportGenerator';
 import { resizeImageToDataUrl } from '../../utils/imageUtils';
-import type { UserProfile, ChallengeCommitment } from '../../types';
+import type {
+  UserProfile,
+  ChallengeCommitment,
+  HabitItem,
+  StudySubject,
+  HydrationGlass,
+  RewardVaultItem,
+  RankInfo,
+} from '../../types';
 
 interface ProfilePageProps {
   user: UserProfile;
   userId?: string;
   challenge: ChallengeCommitment;
+  currentRank: RankInfo;
+  lifetimeXp: number;
+  streak: number;
+  habits: HabitItem[];
+  subjects: StudySubject[];
+  hydration: HydrationGlass[];
+  rewards: RewardVaultItem[];
   onUpdateUser: (updated: UserProfile) => void;
   onResetAllData: () => void;
   onExportBackup: () => void;
@@ -45,6 +62,13 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   user,
   userId,
   challenge,
+  currentRank,
+  lifetimeXp,
+  streak,
+  habits,
+  subjects,
+  hydration,
+  rewards,
   onUpdateUser,
   onResetAllData,
   onExportBackup,
@@ -643,6 +667,29 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
             </button>
           </div>
 
+          {/* Study Room Subject Reminders Toggle */}
+          <div className="flex items-center justify-between pt-2 border-t border-cozy-gold/15">
+            <div>
+              <div className="text-xs font-semibold text-cozy-forestDark dark:text-cozy-ivory">
+                📚 Study Room Subject Alerts
+              </div>
+              <div className="text-[10px] text-cozy-brown dark:text-darkSurface-textMuted">
+                Notify when each subject's scheduled study slot starts
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => updateReminderPrefs({ studyEnabled: !reminderPrefs.studyEnabled })}
+              className={`px-3 py-1 rounded-xl text-xs font-serif font-bold transition-all shadow-xs cursor-pointer ${
+                reminderPrefs.studyEnabled
+                  ? 'bg-cozy-forest text-white'
+                  : 'bg-cozy-parchmentDark/70 dark:bg-darkSurface-border text-cozy-brown/80'
+              }`}
+            >
+              {reminderPrefs.studyEnabled ? 'ON' : 'OFF'}
+            </button>
+          </div>
+
           {/* Incomplete Tasks Toggle + Time */}
           <div className="flex items-center justify-between pt-2 border-t border-cozy-gold/15">
             <div>
@@ -762,6 +809,30 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
             />
           </label>
         </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            sounds.playClick();
+            haptic.light();
+            downloadPersonalJourneyReport({
+              user,
+              userId,
+              challenge,
+              currentRank,
+              lifetimeXp,
+              streak,
+              habits,
+              subjects,
+              hydration,
+              rewards,
+            });
+          }}
+          className="w-full p-2.5 rounded-2xl bg-cozy-forest hover:bg-cozy-forestDark text-white flex items-center justify-center gap-2 text-xs font-serif font-bold shadow-xs transition-all cursor-pointer"
+        >
+          <FileText size={15} />
+          <span>Download Personal Report (Streaks, Habits & Achievements)</span>
+        </button>
 
         {/* Reset Confirmation Button */}
         <div className="pt-1 text-center">

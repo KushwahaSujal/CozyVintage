@@ -14,6 +14,7 @@ export interface InAppNotification {
 export interface ReminderPreferences {
   deviceNotificationsEnabled: boolean;
   waterEnabled: boolean;
+  studyEnabled: boolean;
   incompleteTasksEnabled: boolean;
   tasksReminderTime: string; // HH:MM (24h, Asia/Kolkata)
   quotesEnabled: boolean;
@@ -24,6 +25,7 @@ export interface ReminderPreferences {
 export const DEFAULT_REMINDER_PREFERENCES: ReminderPreferences = {
   deviceNotificationsEnabled: false,
   waterEnabled: true,
+  studyEnabled: true,
   incompleteTasksEnabled: true,
   tasksReminderTime: '20:00',
   quotesEnabled: true,
@@ -138,6 +140,7 @@ class NotificationService {
         deviceNotificationsEnabled:
           parsed.deviceNotificationsEnabled ?? permissionGranted,
         waterEnabled: parsed.waterEnabled ?? DEFAULT_REMINDER_PREFERENCES.waterEnabled,
+        studyEnabled: parsed.studyEnabled ?? DEFAULT_REMINDER_PREFERENCES.studyEnabled,
         incompleteTasksEnabled:
           parsed.incompleteTasksEnabled ?? DEFAULT_REMINDER_PREFERENCES.incompleteTasksEnabled,
         tasksReminderTime:

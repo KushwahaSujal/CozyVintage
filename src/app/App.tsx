@@ -534,14 +534,14 @@ export const App: React.FC = () => {
 
         void db.hydrationByUser
           .bulkPut(resetHy.map((g) => ({ ...g, userId: activeUid })))
-          .catch(() => {});
+          .catch(() => { });
         void db.subjectsByUser
           .bulkPut(resetSubjects.map((s) => ({ ...s, userId: activeUid })))
-          .catch(() => {});
+          .catch(() => { });
         if (resetHabits.length > 0) {
           void db.habitsByUser
             .bulkPut(resetHabits.map((h) => ({ ...h, userId: activeUid })))
-            .catch(() => {});
+            .catch(() => { });
         }
       }
 
@@ -675,6 +675,32 @@ export const App: React.FC = () => {
           notificationService.markReminderSentToday(activeUid, evKey, todayIST);
         }
       }
+
+      // 3d. Per-subject Study Room start-time reminders
+      if (prefs.studyEnabled) {
+        for (const sub of snap.subjects) {
+          if (sub.isCompleted || !sub.scheduledTime) continue;
+          const startPart = sub.scheduledTime.split(/[–—-]/)[0]?.trim() || '';
+          const startMins = parseTimeToMinutes(startPart);
+          if (startMins === null) continue;
+          const studyKey = `study_${sub.id}`;
+          if (
+            nowMinutes >= startMins &&
+            nowMinutes < startMins + 120 &&
+            !notificationService.wasReminderSentToday(activeUid, studyKey, todayIST)
+          ) {
+            const first = user.name.split(/\s+/)[0] || 'Champ';
+            notificationService.pushReminder(
+              activeUid,
+              `📚 Study Time, ${first}! (${sub.name})`,
+              `Chalo ${first}! "${sub.name}" (${sub.targetMinutes} mins) ka session start karte hain — focus mode ON! 💡🔥`,
+              'reminder'
+            );
+            notificationService.markReminderSentToday(activeUid, studyKey, todayIST);
+            break;
+          }
+        }
+      }
     };
 
     evaluateReminders();
@@ -789,12 +815,12 @@ export const App: React.FC = () => {
     const updated = hydration.map((g) =>
       g.id === id
         ? {
-            ...g,
-            isFilled: !g.isFilled,
-            filledAt: !g.isFilled
-              ? new Date().toISOString()
-              : undefined,
-          }
+          ...g,
+          isFilled: !g.isFilled,
+          filledAt: !g.isFilled
+            ? new Date().toISOString()
+            : undefined,
+        }
         : g
     );
 
@@ -907,6 +933,90 @@ export const App: React.FC = () => {
       await db.subjectsByUser.bulkPut(accountSubjects);
     } catch (error) {
       console.error('Study subject update failed:', error);
+    }
+  };
+
+  const handleAddSubject = async (newSubject: StudySubject) => {
+    const updated = [...subjects, newSubject];
+    setSubjects(updated);
+
+    try {
+      const userId = await resolveLocalUserId();
+      if (!userId) {
+        throw new Error('No authenticated user found.');
+      }
+
+      const accountSubjects = updated.map((subject) => ({
+        ...subject,
+        userId,
+      }));
+      await db.subjectsByUser.bulkPut(accountSubjects);
+    } catch (error) {
+      console.error('Failed to add study subject:', error);
+    }
+  };
+
+  const handleUpdateSubjectTarget = async (
+    id: string,
+    targetMinutes: number,
+    name?: string,
+    scheduledTime?: string
+  ) => {
+    const safeMinutes = Math.max(5, Math.min(480, Math.round(targetMinutes || 60)));
+    const updated = subjects.map((s) =>
+      s.id === id
+        ? {
+          ...s,
+          name: name?.trim() ? name.trim() : s.name,
+          scheduledTime: scheduledTime?.trim() ? scheduledTime.trim() : s.scheduledTime,
+          targetMinutes: safeMinutes,
+          isCompleted: s.actualSecondsStudied >= safeMinutes * 60,
+        }
+        : s
+    );
+    setSubjects(updated);
+
+    try {
+      const userId = await resolveLocalUserId();
+      if (!userId) {
+        throw new Error('No authenticated user found.');
+      }
+
+      const accountSubjects = updated.map((subject) => ({
+        ...subject,
+        userId,
+      }));
+      await db.subjectsByUser.bulkPut(accountSubjects);
+    } catch (error) {
+      console.error('Failed to update study subject target:', error);
+    }
+  };
+
+  const handleDeleteSubject = async (id: string) => {
+    if (subjects.length <= 1) {
+      alert('Keep at least one study subject in your Study Room.');
+      return;
+    }
+
+    const updated = subjects.filter((s) => s.id !== id);
+    setSubjects(updated);
+
+    try {
+      const userId = await resolveLocalUserId();
+      if (!userId) {
+        throw new Error('No authenticated user found.');
+      }
+
+      await db.transaction('rw', db.subjectsByUser, async () => {
+        await db.subjectsByUser.where('userId').equals(userId).delete();
+        if (updated.length > 0) {
+          await db.subjectsByUser.bulkPut(
+            updated.map((subject) => ({ ...subject, userId }))
+          );
+        }
+      });
+    } catch (error) {
+      console.error('Failed to delete study subject:', error);
     }
   };
 
@@ -1135,10 +1245,10 @@ export const App: React.FC = () => {
     const updated = rewards.map((r) =>
       r.id === id
         ? {
-            ...r,
-            status: 'claimed' as const,
-            claimedAt: new Date().toISOString(),
-          }
+          ...r,
+          status: 'claimed' as const,
+          claimedAt: new Date().toISOString(),
+        }
         : r
     );
 
@@ -1457,30 +1567,30 @@ export const App: React.FC = () => {
 
       const accountHydration: HydrationGlass[] | null = Array.isArray(data.hydration)
         ? (data.hydration as unknown as HydrationGlass[]).map((glass) => ({
-            ...glass,
-            userId,
-          }))
+          ...glass,
+          userId,
+        }))
         : null;
 
       const accountSubjects: StudySubject[] | null = Array.isArray(data.subjects)
         ? (data.subjects as unknown as StudySubject[]).map((subject) => ({
-            ...subject,
-            userId,
-          }))
+          ...subject,
+          userId,
+        }))
         : null;
 
       const accountHabits: HabitItem[] | null = Array.isArray(data.habits)
         ? (data.habits as unknown as HabitItem[]).map((habit) => ({
-            ...habit,
-            userId,
-          }))
+          ...habit,
+          userId,
+        }))
         : null;
 
       const accountRewards: RewardVaultItem[] | null = Array.isArray(data.rewards)
         ? (data.rewards as unknown as RewardVaultItem[]).map((reward) => ({
-            ...reward,
-            userId,
-          }))
+          ...reward,
+          userId,
+        }))
         : null;
 
       const validatedLifetimeXp: number | null =
@@ -2037,6 +2147,9 @@ export const App: React.FC = () => {
             streak={streak}
             onToggleHydration={handleToggleHydration}
             onUpdateSubjectTime={handleUpdateSubjectTime}
+            onAddSubject={handleAddSubject}
+            onUpdateSubjectTarget={handleUpdateSubjectTarget}
+            onDeleteSubject={handleDeleteSubject}
             onToggleHabit={handleToggleHabit}
             onAddHabit={handleAddHabit}
             onDeleteHabit={handleDeleteHabit}
@@ -2088,6 +2201,13 @@ export const App: React.FC = () => {
             user={user}
             userId={authSession?.id}
             challenge={challenge}
+            currentRank={getCurrentRank()}
+            lifetimeXp={lifetimeXp}
+            streak={streak}
+            habits={habits}
+            subjects={subjects}
+            hydration={hydration}
+            rewards={rewards}
             onUpdateUser={handleUpdateUser}
             onResetAllData={handleResetAllData}
             onExportBackup={handleExportBackup}
