@@ -2,6 +2,8 @@ export type MascotMood =
   | 'warm_smile'
   | 'happy'
   | 'thirsty'
+  | 'sad'
+  | 'angry'
   | 'disappointed'
   | 'motivated'
   | 'celebrating'
@@ -79,6 +81,7 @@ export interface HabitItem {
   selectedDays?: number[];
   intervalDays?: number;
   startsOn?: string;
+  dueTime?: string; // Optional HH:MM deadline (24h, Asia/Kolkata)
   userId?: string;
 }
 
@@ -160,6 +163,15 @@ export interface AISettings {
   defaultMode: 'fast' | 'balanced' | 'deep';
   selectedModel: string;
   userId?: string;
+}
+
+export interface CalendarEvent {
+  id: string;
+  userId: string;
+  dateStr: string; // YYYY-MM-DD
+  title: string;
+  time: string; // HH:MM (24h, Asia/Kolkata)
+  createdAt: string;
 }
 
 export interface PendingHabitSyncItem {

@@ -12,285 +12,303 @@ interface CozyMascotProps {
 
 export const CozyMascot: React.FC<CozyMascotProps> = ({
   mood = 'warm_smile',
-  size = 'md',
+  size = 'lg',
   showDialogue = false,
   customDialogue,
   onClick,
   className = '',
 }) => {
-  // Dimensions
   const dim = {
-    sm: { w: 56, h: 56 },
-    md: { w: 92, h: 92 },
-    lg: { w: 140, h: 140 },
-    xl: { w: 180, h: 180 },
+    sm: { w: 64, h: 64 },
+    md: { w: 104, h: 104 },
+    lg: { w: 148, h: 148 },
+    xl: { w: 184, h: 184 },
   }[size];
 
-  // Default dialogue per mood
   const moodDialogues: Record<MascotMood, string> = {
-    warm_smile: 'Ready to build something beautiful today?',
-    happy: 'Boss! You are doing fantastic today!',
-    thirsty: 'Thoda paani pee lo na boss? Just 1 glass!',
-    disappointed: 'Kitabon ko chhod ke kahan chal diye? Chalo focus karein!',
-    motivated: 'Dimaag ki muscle strong ho rahi hai. Keep pushing!',
-    celebrating: 'Kamaal kar diya! Saare missions complete! 🎉',
-    proud: 'Proud of your discipline. You are unstoppable!',
-    heroic: 'Rank upgraded! A legendary warrior of consistency! ⚔️',
-    sleepy: 'Shh... Rest well tonight. Great effort today! 🌙',
-    thinking: 'Hmm... analyzing your growth pattern and deep insights...',
+    warm_smile: 'Chalo boss! Aaj kuch solid karte hain together! 🥑',
+    happy: 'Arre wah! Mast progress chal rahi hai, keep going! ✨',
+    thirsty: 'Oye! Paani pee lo na yaar — main pyaasa ho raha hoon! 💧',
+    sad: 'Task ka time nikal gaya... chalo abhi bhi complete kar sakte hain! 🥺',
+    disappointed: 'Kitabon aur habits ko chhod ke kahan chal diye? Come back! 😔',
+    angry: 'Deadline miss ho gayi boss! Ab phone chhodo aur kaam pe lago! 😤',
+    motivated: 'Dimaag aur discipline dono strong ho rahe hain! 🔥',
+    celebrating: 'KAMAAL KAR DIYA!! 100% Legend Mode ON! 🎉🏆',
+    proud: 'Proud of you yaar! Tu sach mein unstoppable hai! 🌟',
+    heroic: 'Streak warrior! Consistency tera superpower ban chuki hai! ⚔️',
+    sleepy: 'Shh... Aaj kaafi effort kiya. Rest well tonight! 🌙',
+    thinking: 'Hmm... agla smart move plan kar raha hoon! 🤔',
   };
 
   const currentDialogue = customDialogue || moodDialogues[mood];
 
+  const isLaughing =
+    mood === 'celebrating' || mood === 'heroic' || mood === 'proud';
+  const isHappy = mood === 'happy' || mood === 'motivated' || mood === 'warm_smile';
+  const isAngry = mood === 'angry';
+  const isSad = mood === 'sad' || mood === 'disappointed';
+  const isThirsty = mood === 'thirsty';
+  const isSleepy = mood === 'sleepy';
+
   return (
     <div
-      className={`relative inline-flex flex-col items-center select-none ${
+      className={`relative inline-flex flex-col items-end select-none ${
         onClick ? 'cursor-pointer group' : ''
       } ${className}`}
       onClick={onClick}
     >
       {/* Interactive Speech Bubble */}
       {showDialogue && (
-        <div className="mb-2 max-w-[220px] bg-cozy-parchment/95 dark:bg-darkSurface-card/95 border border-cozy-gold/40 dark:border-darkSurface-border px-3.5 py-2 rounded-2xl shadow-cozy text-xs text-cozy-forest dark:text-darkSurface-text font-serif italic text-center animate-bounce-subtle relative backdrop-blur-sm">
+        <div className="mb-1.5 max-w-[210px] bg-cozy-parchment/95 dark:bg-darkSurface-card/95 border border-cozy-gold/50 dark:border-darkSurface-border px-3 py-2 rounded-2xl shadow-cozy text-[11px] leading-snug text-cozy-forestDark dark:text-darkSurface-text font-serif italic text-right relative backdrop-blur-sm">
           "{currentDialogue}"
-          <div className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-3 h-3 bg-cozy-parchment dark:bg-darkSurface-card border-r border-b border-cozy-gold/40 dark:border-darkSurface-border rotate-45" />
+          <div className="absolute -bottom-1.5 right-10 w-3 h-3 bg-cozy-parchment dark:bg-darkSurface-card border-r border-b border-cozy-gold/50 dark:border-darkSurface-border rotate-45" />
         </div>
       )}
 
-      {/* Mascot Animated Vector SVG */}
+      {/* Expressive Avocado Buddy SVG */}
       <div
-        className={`relative transition-transform duration-300 ${
-          onClick ? 'group-hover:scale-105 active:scale-95' : ''
+        className={`relative transition-transform duration-300 group-hover:scale-105 ${
+          mood === 'celebrating' ? 'animate-bounce' : ''
         }`}
         style={{ width: dim.w, height: dim.h }}
       >
-        {/* Glow Aura for heroic or celebrating states */}
-        {(mood === 'heroic' || mood === 'celebrating') && (
-          <div className="absolute inset-0 rounded-full bg-amber-400/25 blur-xl animate-pulse" />
-        )}
-        {mood === 'thirsty' && (
-          <div className="absolute inset-0 rounded-full bg-sky-400/20 blur-lg animate-pulse" />
-        )}
-
         <svg
-          viewBox="0 0 200 200"
-          width="100%"
-          height="100%"
-          className="overflow-visible drop-shadow-md"
+          viewBox="0 0 160 160"
+          className="w-full h-full drop-shadow-md overflow-visible"
+          aria-label={`Avocado Buddy feeling ${mood}`}
         >
-          <defs>
-            <radialGradient id="bodyGrad" cx="50%" cy="38%" r="60%">
-              <stop offset="0%" stop-color="#9BB29D" />
-              <stop offset="65%" stop-color="#78927A" />
-              <stop offset="100%" stop-color="#496354" />
-            </radialGradient>
-            <radialGradient id="bellyGrad" cx="50%" cy="45%" r="55%">
-              <stop offset="0%" stop-color="#FFFFFF" />
-              <stop offset="60%" stop-color="#F6F0E5" />
-              <stop offset="100%" stop-color="#E7DDCA" />
-            </radialGradient>
-            <linearGradient id="leafGrad" x1="0%" y1="100%" x2="50%" y2="0%">
-              <stop offset="0%" stop-color="#78927A" />
-              <stop offset="100%" stop-color="#CF9E65" />
-            </linearGradient>
-            <linearGradient id="heroicAura" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stop-color="#FFD700" />
-              <stop offset="100%" stop-color="#B68B58" />
-            </linearGradient>
-          </defs>
-
-          {/* Shadow */}
-          <ellipse cx="100" cy="180" rx="60" ry="14" fill="#35483D" opacity="0.16" />
-
-          {/* Magical Star sparkles for Heroic / Celebrating */}
-          {(mood === 'heroic' || mood === 'celebrating' || mood === 'proud') && (
-            <g className="animate-sparkle">
-              <path
-                d="M 160 40 Q 170 40 170 30 Q 170 40 180 40 Q 170 40 170 50 Q 170 40 160 40 Z"
-                fill="#FFD700"
-              />
-              <path
-                d="M 30 65 Q 38 65 38 57 Q 38 65 46 65 Q 38 65 38 73 Q 38 65 30 65 Z"
-                fill="#FFD700"
-              />
-            </g>
-          )}
-
-          {/* Cute Forest Body */}
+          {/* Leaf Sprout on Top */}
           <path
-            d="M 52 145 C 44 95, 60 55, 100 48 C 140 55, 156 95, 148 145 C 140 175, 60 175, 52 145 Z"
-            fill="url(#bodyGrad)"
-            className="transition-all duration-300"
+            d="M80 20 C76 8, 92 4, 96 14 C98 20, 86 24, 80 20 Z"
+            fill="#52824A"
+            stroke="#2E4C2B"
+            strokeWidth="2.5"
+          />
+          <path
+            d="M80 24 L80 15"
+            stroke="#2E4C2B"
+            strokeWidth="3"
+            strokeLinecap="round"
           />
 
-          {/* Cream Belly */}
-          <ellipse cx="100" cy="125" rx="36" ry="38" fill="url(#bellyGrad)" />
+          {/* Outer Dark Avocado Skin */}
+          <path
+            d="M80 22 C56 22, 44 50, 38 78 C32 106, 46 140, 80 140 C114 140, 128 106, 122 78 C116 50, 104 22, 80 22 Z"
+            fill={isAngry ? '#3C5A34' : '#3E6B3E'}
+            stroke="#244024"
+            strokeWidth="3.5"
+          />
 
-          {/* Sprout on Head */}
-          <g className="animate-float origin-bottom">
-            <path
-              d="M 100 48 C 100 24, 122 12, 128 6 C 130 22, 114 38, 100 48 Z"
-              fill="url(#leafGrad)"
-            />
-            <path
-              d="M 100 48 C 96 26, 78 18, 72 14 C 74 28, 88 40, 100 48 Z"
-              fill="#9BB29D"
-              opacity="0.9"
-            />
-            <circle cx="100" cy="46" r="3" fill="#CF9E65" />
-          </g>
+          {/* Creamy Inner Avocado Flesh */}
+          <path
+            d="M80 29 C61 29, 51 54, 46 79 C41 104, 52 132, 80 132 C108 132, 119 104, 114 79 C109 54, 99 29, 80 29 Z"
+            fill={isThirsty ? '#D9E5A3' : '#C5E07A'}
+          />
+          <path
+            d="M80 34 C65 34, 57 57, 53 80 C49 102, 58 126, 80 126 C102 126, 111 102, 107 80 C103 57, 95 34, 80 34 Z"
+            fill={isThirsty ? '#E8EEBA' : '#DDF0A3'}
+          />
 
-          {/* Little Arms */}
-          {mood === 'celebrating' ? (
-            // Arms raised up in victory!
-            <g fill="#5E7860">
-              <path d="M 54 110 C 35 90, 40 70, 48 72 C 54 75, 58 95, 62 115 Z" />
-              <path d="M 146 110 C 165 90, 160 70, 152 72 C 146 75, 142 95, 138 115 Z" />
-            </g>
-          ) : mood === 'thirsty' ? (
-            // Holding empty cup
-            <g fill="#5E7860">
-              <ellipse cx="80" cy="130" rx="9" ry="6" />
-              <ellipse cx="120" cy="130" rx="9" ry="6" />
+          {/* Cute Avocado Pit Belly */}
+          <circle cx="80" cy="102" r="22" fill="#8D583A" stroke="#683E26" strokeWidth="2.5" />
+          <ellipse cx="73" cy="94" rx="6" ry="4" fill="#AE7656" opacity="0.7" />
+
+          {/* Cheek Blush */}
+          {!isSad && (
+            <>
+              <ellipse
+                cx="54"
+                cy="74"
+                rx="6"
+                ry="3.5"
+                fill={isAngry ? '#E05A47' : '#F48A8A'}
+                opacity={isAngry ? '0.85' : '0.65'}
+              />
+              <ellipse
+                cx="106"
+                cy="74"
+                rx="6"
+                ry="3.5"
+                fill={isAngry ? '#E05A47' : '#F48A8A'}
+                opacity={isAngry ? '0.85' : '0.65'}
+              />
+            </>
+          )}
+
+          {/* Eyes */}
+          {isLaughing ? (
+            <>
               <path
-                d="M 94 135 L 106 135 L 104 150 L 96 150 Z"
+                d="M56 64 Q64 53 72 64"
                 fill="none"
-                stroke="#5EA3A3"
+                stroke="#1F2E1E"
+                strokeWidth="3.8"
+                strokeLinecap="round"
+              />
+              <path
+                d="M88 64 Q96 53 104 64"
+                fill="none"
+                stroke="#1F2E1E"
+                strokeWidth="3.8"
+                strokeLinecap="round"
+              />
+            </>
+          ) : isSleepy ? (
+            <>
+              <path d="M58 63 Q64 67 70 63" fill="none" stroke="#1F2E1E" strokeWidth="3" strokeLinecap="round" />
+              <path d="M90 63 Q96 67 102 63" fill="none" stroke="#1F2E1E" strokeWidth="3" strokeLinecap="round" />
+            </>
+          ) : isAngry ? (
+            <>
+              <circle cx="64" cy="63" r="5" fill="#1F2E1E" />
+              <circle cx="96" cy="63" r="5" fill="#1F2E1E" />
+              <circle cx="62.5" cy="61.5" r="1.6" fill="#FFFFFF" />
+              <circle cx="94.5" cy="61.5" r="1.6" fill="#FFFFFF" />
+            </>
+          ) : (
+            <>
+              <circle cx="64" cy="62" r="6" fill="#1F2E1E" />
+              <circle cx="96" cy="62" r="6" fill="#1F2E1E" />
+              <circle cx="62" cy="59.8" r="2.2" fill="#FFFFFF" />
+              <circle cx="94" cy="59.8" r="2.2" fill="#FFFFFF" />
+              <circle cx="66" cy="64" r="1.1" fill="#FFFFFF" />
+              <circle cx="98" cy="64" r="1.1" fill="#FFFFFF" />
+              {isSad && (
+                <>
+                  <ellipse cx="58" cy="70" rx="2.2" ry="3.2" fill="#60A5FA" opacity="0.9" />
+                  <ellipse cx="102" cy="70" rx="2.2" ry="3.2" fill="#60A5FA" opacity="0.9" />
+                </>
+              )}
+            </>
+          )}
+
+          {/* Expressive Eyebrows */}
+          {isAngry && (
+            <>
+              <path d="M54 50 L72 57" stroke="#1F2E1E" strokeWidth="3.8" strokeLinecap="round" />
+              <path d="M106 50 L88 57" stroke="#1F2E1E" strokeWidth="3.8" strokeLinecap="round" />
+            </>
+          )}
+          {isSad && (
+            <>
+              <path d="M56 56 L70 51" stroke="#1F2E1E" strokeWidth="2.8" strokeLinecap="round" />
+              <path d="M104 56 L90 51" stroke="#1F2E1E" strokeWidth="2.8" strokeLinecap="round" />
+            </>
+          )}
+          {isThirsty && (
+            <>
+              <path d="M56 54 Q64 50 70 53" fill="none" stroke="#1F2E1E" strokeWidth="2.5" strokeLinecap="round" />
+              <path d="M90 53 Q96 50 104 54" fill="none" stroke="#1F2E1E" strokeWidth="2.5" strokeLinecap="round" />
+            </>
+          )}
+
+          {/* Mouth */}
+          {isLaughing && (
+            <>
+              <path
+                d="M68 70 Q80 86 92 70 Z"
+                fill="#C94A4A"
+                stroke="#1F2E1E"
                 strokeWidth="2.5"
+                strokeLinejoin="round"
               />
-            </g>
-          ) : (
-            // Cozy little resting arms
-            <g fill="#5E7860">
-              <ellipse cx="62" cy="120" rx="7" ry="10" transform="rotate(-15 62 120)" />
-              <ellipse cx="138" cy="120" rx="7" ry="10" transform="rotate(15 138 120)" />
-            </g>
+              <path d="M74 78 Q80 74 86 78 Q80 82 74 78 Z" fill="#F48A8A" />
+            </>
           )}
-
-          {/* Rosy Cheeks */}
-          <ellipse cx="78" cy="112" rx="7" ry="4.5" fill="#D48C9A" opacity="0.75" />
-          <ellipse cx="122" cy="112" rx="7" ry="4.5" fill="#D48C9A" opacity="0.75" />
-
-          {/* EYES & EXPRESSIONS */}
-          {mood === 'sleepy' ? (
-            // Sleeping closed curved eyes with Zzz
-            <g stroke="#35483D" strokeWidth="2.5" strokeLinecap="round" fill="none">
-              <path d="M 80 102 Q 88 108 96 102" />
-              <path d="M 104 102 Q 112 108 120 102" />
-              <text x="142" y="80" fill="#9D8DF1" fontSize="14" fontFamily="serif" fontWeight="bold">
-                Z
-              </text>
-              <text x="154" y="68" fill="#9D8DF1" fontSize="11" fontFamily="serif">
-                z
-              </text>
-            </g>
-          ) : mood === 'disappointed' ? (
-            // Sad / concerned eyes with sweat drop
-            <g>
-              <ellipse cx="86" cy="102" rx="4.5" ry="6" fill="#35483D" />
-              <ellipse cx="114" cy="102" rx="4.5" ry="6" fill="#35483D" />
-              {/* Drooping eyebrows */}
-              <path
-                d="M 80 92 Q 86 96 92 94"
-                stroke="#35483D"
-                strokeWidth="2"
-                strokeLinecap="round"
-                fill="none"
-              />
-              <path
-                d="M 108 94 Q 114 96 120 92"
-                stroke="#35483D"
-                strokeWidth="2"
-                strokeLinecap="round"
-                fill="none"
-              />
-              {/* Little tear or sweat drop */}
-              <ellipse cx="127" cy="106" rx="2.5" ry="4" fill="#5EA3A3" />
-            </g>
-          ) : mood === 'thirsty' ? (
-            // Thirsty blinking eyes + sweat drop
-            <g>
-              <ellipse cx="86" cy="102" rx="5" ry="6.5" fill="#35483D" />
-              <circle cx="85" cy="100" r="2" fill="#FFFFFF" />
-              <ellipse cx="114" cy="102" rx="5" ry="6.5" fill="#35483D" />
-              <circle cx="113" cy="100" r="2" fill="#FFFFFF" />
-              {/* Sweat drop on forehead */}
-              <path
-                d="M 118 78 C 118 72, 124 66, 124 66 C 124 66, 130 72, 130 78 C 130 82, 125 84, 124 84 C 122 84, 118 82, 118 78 Z"
-                fill="#5EA3A3"
-                opacity="0.85"
-              />
-            </g>
-          ) : mood === 'heroic' || mood === 'celebrating' || mood === 'proud' ? (
-            // Starry / joyous eyes
-            <g>
-              <ellipse cx="86" cy="100" rx="5.5" ry="7.5" fill="#35483D" />
-              <circle cx="84" cy="98" r="2.5" fill="#FFFFFF" />
-              <circle cx="88" cy="103" r="1.2" fill="#FFD700" />
-              <ellipse cx="114" cy="100" rx="5.5" ry="7.5" fill="#35483D" />
-              <circle cx="112" cy="98" r="2.5" fill="#FFFFFF" />
-              <circle cx="116" cy="103" r="1.2" fill="#FFD700" />
-            </g>
-          ) : (
-            // Standard warm friendly smiling eyes
-            <g>
-              <ellipse cx="87" cy="102" rx="4.5" ry="7" fill="#35483D" />
-              <circle cx="85" cy="100" r="2.2" fill="#FFFFFF" />
-              <ellipse cx="113" cy="102" rx="4.5" ry="7" fill="#35483D" />
-              <circle cx="111" cy="100" r="2.2" fill="#FFFFFF" />
-            </g>
+          {mood === 'happy' && (
+            <path
+              d="M70 71 Q80 82 90 71 Z"
+              fill="#D95D5D"
+              stroke="#1F2E1E"
+              strokeWidth="2.4"
+              strokeLinejoin="round"
+            />
           )}
-
-          {/* MOUTH */}
-          {mood === 'celebrating' || mood === 'heroic' ? (
-            // Big joyful open smile :D
+          {(mood === 'warm_smile' || mood === 'motivated' || mood === 'thinking') && (
             <path
-              d="M 92 113 Q 100 124 108 113 Z"
-              fill="#D48C9A"
-              stroke="#35483D"
-              strokeWidth="2"
-            />
-          ) : mood === 'disappointed' ? (
-            // Small downturned mouth :(
-            <path
-              d="M 95 116 Q 100 112 105 116"
+              d="M71 72 Q80 80 89 72"
               fill="none"
-              stroke="#35483D"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-            />
-          ) : mood === 'thirsty' ? (
-            // Small 'o' mouth longing for water
-            <ellipse
-              cx="100"
-              cy="115"
-              rx="4"
-              ry="5"
-              fill="#D48C9A"
-              stroke="#35483D"
-              strokeWidth="1.5"
-            />
-          ) : (
-            // Warm gentle curved smile :)
-            <path
-              d="M 95 112 Q 100 117 105 112"
-              fill="none"
-              stroke="#35483D"
-              strokeWidth="2.5"
+              stroke="#1F2E1E"
+              strokeWidth="3"
               strokeLinecap="round"
             />
           )}
+          {isSad && (
+            <path
+              d="M71 79 Q80 70 89 79"
+              fill="none"
+              stroke="#1F2E1E"
+              strokeWidth="3"
+              strokeLinecap="round"
+            />
+          )}
+          {isAngry && (
+            <path
+              d="M71 77 Q80 71 89 77"
+              fill="none"
+              stroke="#1F2E1E"
+              strokeWidth="3.2"
+              strokeLinecap="round"
+            />
+          )}
+          {isThirsty && (
+            <>
+              <ellipse cx="80" cy="75" rx="6" ry="4.5" fill="#C94A4A" stroke="#1F2E1E" strokeWidth="2.2" />
+              <ellipse cx="80" cy="78" rx="3.2" ry="2.5" fill="#F48A8A" />
+            </>
+          )}
+          {isSleepy && (
+            <circle cx="80" cy="74" r="2.8" fill="#1F2E1E" />
+          )}
 
-          {/* Heroic Badge for Heroic / Grandmaster */}
-          {mood === 'heroic' && (
-            <g transform="translate(90, 142) scale(0.6)">
-              <polygon
-                points="16,0 21,11 32,13 24,21 26,32 16,27 6,32 8,21 0,13 11,11"
-                fill="url(#heroicAura)"
-                stroke="#735943"
-                strokeWidth="1.5"
-              />
-            </g>
+          {/* Arms */}
+          {isLaughing || mood === 'happy' ? (
+            <>
+              <path d="M40 82 Q24 64 28 52" fill="none" stroke="#2E4C2B" strokeWidth="5" strokeLinecap="round" />
+              <path d="M120 82 Q136 64 132 52" fill="none" stroke="#2E4C2B" strokeWidth="5" strokeLinecap="round" />
+            </>
+          ) : isAngry ? (
+            <>
+              <path d="M40 84 Q28 92 38 100" fill="none" stroke="#2E4C2B" strokeWidth="5" strokeLinecap="round" />
+              <path d="M120 84 Q132 92 122 100" fill="none" stroke="#2E4C2B" strokeWidth="5" strokeLinecap="round" />
+            </>
+          ) : (
+            <>
+              <path d="M40 84 Q28 96 34 104" fill="none" stroke="#2E4C2B" strokeWidth="5" strokeLinecap="round" />
+              <path d="M120 84 Q134 74 136 64" fill="none" stroke="#2E4C2B" strokeWidth="5" strokeLinecap="round" />
+            </>
+          )}
+
+          {/* Little Feet */}
+          <path d="M66 138 L66 149 M61 149 L70 149" stroke="#2E4C2B" strokeWidth="4.5" strokeLinecap="round" />
+          <path d="M94 138 L94 149 M90 149 L99 149" stroke="#2E4C2B" strokeWidth="4.5" strokeLinecap="round" />
+
+          {/* MoodFX: Sweat Drop when Thirsty */}
+          {isThirsty && (
+            <path
+              d="M114 52 C114 52, 121 62, 121 66 C121 70, 118 73, 114 73 C110 73, 107 70, 107 66 C107 62, 114 52, 114 52 Z"
+              fill="#4EA8DE"
+              stroke="#276F9B"
+              strokeWidth="1.8"
+            />
+          )}
+
+          {/* MoodFX: Sparkles when Laughing/Happy */}
+          {(isLaughing || mood === 'happy') && (
+            <>
+              <text x="16" y="42" fontSize="16">✨</text>
+              <text x="128" y="40" fontSize="15">🌟</text>
+            </>
+          )}
+
+          {/* MoodFX: Angry Puff */}
+          {isAngry && (
+            <text x="118" y="42" fontSize="16">💢</text>
+          )}
+
+          {/* MoodFX: Sleepy Zzz */}
+          {isSleepy && (
+            <text x="116" y="44" fontSize="14" fill="#B68B58" fontWeight="bold">Zzz</text>
           )}
         </svg>
       </div>

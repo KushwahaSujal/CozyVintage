@@ -1,4 +1,5 @@
 // Cozy Vintage Personality Notification & Reminder System
+import type { CalendarEvent } from '../../types';
 
 export interface InAppNotification {
   id: string;
@@ -17,6 +18,7 @@ export interface ReminderPreferences {
   tasksReminderTime: string; // HH:MM (24h, Asia/Kolkata)
   quotesEnabled: boolean;
   quoteReminderTime: string; // HH:MM (24h, Asia/Kolkata)
+  quoteDripMode: 'waking' | '24h';
 }
 
 export const DEFAULT_REMINDER_PREFERENCES: ReminderPreferences = {
@@ -25,7 +27,8 @@ export const DEFAULT_REMINDER_PREFERENCES: ReminderPreferences = {
   incompleteTasksEnabled: true,
   tasksReminderTime: '20:00',
   quotesEnabled: true,
-  quoteReminderTime: '09:00',
+  quoteReminderTime: '07:00',
+  quoteDripMode: 'waking',
 };
 
 export const PERSONALITY_DIALOGUES = {
@@ -146,6 +149,10 @@ class NotificationService {
           typeof parsed.quoteReminderTime === 'string' && /^\d{2}:\d{2}$/.test(parsed.quoteReminderTime)
             ? parsed.quoteReminderTime
             : DEFAULT_REMINDER_PREFERENCES.quoteReminderTime,
+        quoteDripMode:
+          parsed.quoteDripMode === '24h' || parsed.quoteDripMode === 'waking'
+            ? parsed.quoteDripMode
+            : DEFAULT_REMINDER_PREFERENCES.quoteDripMode,
       };
     } catch {
       return { ...DEFAULT_REMINDER_PREFERENCES };
@@ -171,6 +178,29 @@ class NotificationService {
       const list: string[] = JSON.parse(raw);
       const filtered = list.filter((k) => k !== slotKey);
       localStorage.setItem(key, JSON.stringify(filtered));
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  public getCalendarEvents(userId?: string | null): CalendarEvent[] {
+    if (!userId) return [];
+    try {
+      const raw = localStorage.getItem(`cozy_calendar_events_v1_${userId}`);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as unknown;
+      return Array.isArray(parsed) ? (parsed as CalendarEvent[]) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  public saveCalendarEvents(userId: string, events: CalendarEvent[]): void {
+    try {
+      localStorage.setItem(`cozy_calendar_events_v1_${userId}`, JSON.stringify(events));
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('cozy-reminder-prefs-updated'));
+      }
     } catch {
       // Ignore storage errors
     }

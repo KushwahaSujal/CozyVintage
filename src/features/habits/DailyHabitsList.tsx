@@ -11,10 +11,16 @@ import {
   Gamepad2,
   Flame,
   Award,
+  Clock,
 } from 'lucide-react';
 import { sounds } from '../../services/audio/soundEffects';
 import { haptic } from '../../services/haptic/hapticFeedback';
 import { fireGoldenSparkles } from '../../utils/confetti';
+import {
+  formatHHMM12Hour,
+  getNowISTMinutes,
+  parseTimeToMinutes,
+} from '../../utils/dateUtils';
 import type { HabitItem } from '../../types';
 
 interface DailyHabitsListProps {
@@ -101,6 +107,7 @@ export const DailyHabitsList: React.FC<DailyHabitsListProps> = ({
 
   // Used to distinguish custom selected weekdays from an interval schedule
   const [newHabitCustomType, setNewHabitCustomType] = useState<'selected_days' | 'interval'>('selected_days');
+  const [newHabitDueTime, setNewHabitDueTime] = useState<string>('');
 
   const handleToggle = (habit: HabitItem) => {
     if (!habit.isCompleted) {
@@ -148,6 +155,7 @@ export const DailyHabitsList: React.FC<DailyHabitsListProps> = ({
           : undefined,
 
       targetValue: newHabitTarget,
+      dueTime: newHabitDueTime.trim() || undefined,
       isCompleted: false,
       streak: 1,
       xp: newHabitXp,
@@ -166,6 +174,7 @@ export const DailyHabitsList: React.FC<DailyHabitsListProps> = ({
     setNewHabitSelectedDays([]);
     setNewHabitIntervalDays(2);
     setNewHabitCustomType('selected_days');
+    setNewHabitDueTime('');
 
     setShowAddModal(false);
 
@@ -253,10 +262,28 @@ export const DailyHabitsList: React.FC<DailyHabitsListProps> = ({
                 >
                   {habit.name}
                 </div>
-                <div className="text-[10px] text-cozy-brown/80 dark:text-darkSurface-textMuted flex items-center gap-2">
+                <div className="text-[10px] text-cozy-brown/80 dark:text-darkSurface-textMuted flex flex-wrap items-center gap-2">
                   <span className="flex items-center gap-0.5 text-cozy-gold">
                     {getCategoryIcon(habit.category)} {habit.targetValue || 'Daily'}
                   </span>
+                  {habit.dueTime && (() => {
+                    const dueMins = parseTimeToMinutes(habit.dueTime);
+                    const isOverdue = !habit.isCompleted && dueMins !== null && getNowISTMinutes() > dueMins;
+                    return (
+                      <span
+                        className={`flex items-center gap-0.5 font-medium ${
+                          isOverdue
+                            ? 'text-red-600 dark:text-red-400'
+                            : 'text-cozy-brown dark:text-darkSurface-textMuted'
+                        }`}
+                      >
+                        <Clock size={10} />
+                        {isOverdue
+                          ? `Overdue (${formatHHMM12Hour(habit.dueTime)})`
+                          : `By ${formatHHMM12Hour(habit.dueTime)}`}
+                      </span>
+                    );
+                  })()}
                   {habit.streak > 0 && (
                     <span className="flex items-center gap-0.5 text-amber-600 dark:text-amber-400 font-medium">
                       <Flame size={10} className="fill-amber-600" /> {habit.streak}d streak
@@ -348,6 +375,16 @@ export const DailyHabitsList: React.FC<DailyHabitsListProps> = ({
                     className="w-full mt-1 px-3 py-2 rounded-xl border border-cozy-gold/40 bg-white dark:bg-darkSurface-bg text-xs"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold">Complete By (Optional Deadline)</label>
+                <input
+                  type="time"
+                  value={newHabitDueTime}
+                  onChange={(e) => setNewHabitDueTime(e.target.value)}
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-cozy-gold/40 bg-white dark:bg-darkSurface-bg text-xs"
+                />
               </div>
 
               {/* Habit Schedule */}

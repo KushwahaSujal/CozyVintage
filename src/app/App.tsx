@@ -40,9 +40,19 @@ import {
 } from '../services/supabase/habitService';
 import { resetUserCloudData } from '../services/supabase/resetService';
 import { Shield, X, Lock } from 'lucide-react';
-import { calculateChallengeDay, getTodayISTDate } from '../utils/dateUtils';
+import {
+  calculateChallengeDay,
+  formatHHMM12Hour,
+  getNowISTMinutes,
+  getTodayISTDate,
+  parseTimeToMinutes,
+} from '../utils/dateUtils';
 import { PERSONAL_QUOTES, getDailyQuotesBatch } from '../utils/quoteUtils';
-import { CelebrationCard, type CelebrationPayload } from '../components/common/CelebrationCard';
+import {
+  CelebrationCard,
+  getBuddyPercentageMessage,
+  type CelebrationPayload,
+} from '../components/common/CelebrationCard';
 import { fireCelebrationConfetti, fireGoldenSparkles } from '../utils/confetti';
 import type {
   UserProfile,
@@ -192,6 +202,12 @@ export const App: React.FC = () => {
           setChallenge(null);
         }
 
+        // Detect new IST calendar day for daily reset of hydration, study, claimedTodayXp & offline habits
+        const todayIST = getTodayISTDate();
+        const lastActiveKey = `cozy_last_active_date_${activeUser.id}`;
+        const lastActiveDate = localStorage.getItem(lastActiveKey);
+        const isNewDay = Boolean(lastActiveDate && lastActiveDate !== todayIST);
+
         // Load account-specific hydration
         const hy = await db.hydrationByUser
           .where('userId')
@@ -200,7 +216,18 @@ export const App: React.FC = () => {
         if (isStale()) return;
 
         if (hy.length > 0) {
-          setHydration(hy);
+          if (isNewDay) {
+            const resetHy = hy.map((g) => ({
+              ...g,
+              isFilled: false,
+              filledAt: undefined,
+            }));
+            await db.hydrationByUser.bulkPut(resetHy);
+            if (isStale()) return;
+            setHydration(resetHy);
+          } else {
+            setHydration(hy);
+          }
         } else {
           setHydration(DEFAULT_HYDRATION_SCHEDULE);
         }
@@ -213,7 +240,18 @@ export const App: React.FC = () => {
         if (isStale()) return;
 
         if (userSubjects.length > 0) {
-          setSubjects(userSubjects);
+          if (isNewDay) {
+            const resetSubjects = userSubjects.map((s) => ({
+              ...s,
+              actualSecondsStudied: 0,
+              isCompleted: false,
+            }));
+            await db.subjectsByUser.bulkPut(resetSubjects);
+            if (isStale()) return;
+            setSubjects(resetSubjects);
+          } else {
+            setSubjects(userSubjects);
+          }
         } else {
           setSubjects(DEFAULT_STUDY_SUBJECTS);
         }
@@ -231,11 +269,19 @@ export const App: React.FC = () => {
         if (isStale()) return;
 
         // Re-read local habits after sync so any reconciled cloud IDs are up to date
-        const refreshedAccountHabits = await db.habitsByUser
+        const rawRefreshedHabits = await db.habitsByUser
           .where('userId')
           .equals(userId)
           .toArray();
         if (isStale()) return;
+
+        const refreshedAccountHabits = isNewDay
+          ? rawRefreshedHabits.map((h) => ({ ...h, isCompleted: false }))
+          : rawRefreshedHabits;
+        if (isNewDay && refreshedAccountHabits.length > 0) {
+          await db.habitsByUser.bulkPut(refreshedAccountHabits);
+          if (isStale()) return;
+        }
 
         try {
           // Supabase remains the source of truth
@@ -288,7 +334,19 @@ export const App: React.FC = () => {
             }
           }
 
-          const mergedHabits = Array.from(mergedHabitsById.values());
+          const dueTimesMap: Record<string, string> = (() => {
+            try {
+              const raw = localStorage.getItem(`cozy_habit_due_times_v1_${userId}`);
+              return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+            } catch {
+              return {};
+            }
+          })();
+
+          const mergedHabits = Array.from(mergedHabitsById.values()).map((h) => ({
+            ...h,
+            dueTime: dueTimesMap[h.id] ?? h.dueTime,
+          }));
 
           await db.habitsByUser.bulkPut(mergedHabits);
           if (isStale()) return;
@@ -331,9 +389,16 @@ export const App: React.FC = () => {
         const savedClaimedToday = localStorage.getItem(
           `cozy_claimed_today_xp_${userId}`
         );
-        setClaimedTodayXp(
-          savedClaimedToday !== null ? parseInt(savedClaimedToday, 10) || 0 : 0
-        );
+        if (isNewDay) {
+          localStorage.setItem(`cozy_claimed_today_xp_${userId}`, '0');
+          setClaimedTodayXp(0);
+        } else {
+          setClaimedTodayXp(
+            savedClaimedToday !== null ? parseInt(savedClaimedToday, 10) || 0 : 0
+          );
+        }
+
+        localStorage.setItem(lastActiveKey, todayIST);
 
         const savedStreak = localStorage.getItem(`cozy_streak_${userId}`);
         setStreak(savedStreak !== null ? parseInt(savedStreak, 10) || 3 : 3);
@@ -437,9 +502,50 @@ export const App: React.FC = () => {
 
     const evaluateReminders = () => {
       if (activeUserIdRef.current !== activeUid) return;
-      if (notificationService.getPermissionState() !== 'granted') return;
 
       const todayIST = getTodayISTDate();
+      const lastActiveKey = `cozy_last_active_date_${activeUid}`;
+      const lastActiveDate = localStorage.getItem(lastActiveKey);
+      if (lastActiveDate && lastActiveDate !== todayIST) {
+        localStorage.setItem(lastActiveKey, todayIST);
+        localStorage.setItem(`cozy_claimed_today_xp_${activeUid}`, '0');
+        setClaimedTodayXp(0);
+
+        const snapNow = reminderSnapshotRef.current;
+        const resetHy = snapNow.hydration.map((g) => ({
+          ...g,
+          isFilled: false,
+          filledAt: undefined,
+        }));
+        const resetSubjects = snapNow.subjects.map((s) => ({
+          ...s,
+          actualSecondsStudied: 0,
+          isCompleted: false,
+        }));
+        const resetHabits = snapNow.habits.map((h) => ({
+          ...h,
+          isCompleted: false,
+        }));
+
+        setHydration(resetHy);
+        setSubjects(resetSubjects);
+        setHabits(resetHabits);
+        setQuotes(getDailyQuotesBatch(PERSONAL_QUOTES, todayIST, 10, activeUid));
+
+        void db.hydrationByUser
+          .bulkPut(resetHy.map((g) => ({ ...g, userId: activeUid })))
+          .catch(() => {});
+        void db.subjectsByUser
+          .bulkPut(resetSubjects.map((s) => ({ ...s, userId: activeUid })))
+          .catch(() => {});
+        if (resetHabits.length > 0) {
+          void db.habitsByUser
+            .bulkPut(resetHabits.map((h) => ({ ...h, userId: activeUid })))
+            .catch(() => {});
+        }
+      }
+
+      if (notificationService.getPermissionState() !== 'granted') return;
       const nowMinutes = getNowISTMinutes();
       const prefs = notificationService.getReminderPreferences(activeUid);
       if (!prefs.deviceNotificationsEnabled) return;
@@ -469,22 +575,31 @@ export const App: React.FC = () => {
         }
       }
 
-      // 2. Daily motivational quote from today's 10-quote batch
+      // 2. Daily 10 quotes drip-scheduled one by one across the day
       if (prefs.quotesEnabled && snap.quotes.length > 0) {
-        const quoteMinutes = parseTimeToMinutes(prefs.quoteReminderTime);
-        if (
-          quoteMinutes !== null &&
-          nowMinutes >= quoteMinutes &&
-          !notificationService.wasReminderSentToday(activeUid, 'daily_quote', todayIST)
-        ) {
-          const picked = snap.quotes[Math.floor(Math.random() * snap.quotes.length)];
-          notificationService.pushReminder(
-            activeUid,
-            `Daily Wisdom • ${picked.author}`,
-            `"${picked.text}"`,
-            'wisdom'
-          );
-          notificationService.markReminderSentToday(activeUid, 'daily_quote', todayIST);
+        const startMin = parseTimeToMinutes(prefs.quoteReminderTime) ?? 420;
+        const slotCount = Math.min(10, snap.quotes.length);
+        for (let i = 0; i < slotCount; i++) {
+          const slotMin =
+            prefs.quoteDripMode === '24h'
+              ? (startMin + i * 144) % 1440
+              : 420 + i * 100; // 07:00 to 22:00 IST
+          const slotKey = `daily_quote_${i}`;
+          if (
+            nowMinutes >= slotMin &&
+            nowMinutes < slotMin + 90 &&
+            !notificationService.wasReminderSentToday(activeUid, slotKey, todayIST)
+          ) {
+            const picked = snap.quotes[i];
+            notificationService.pushReminder(
+              activeUid,
+              `Daily Wisdom (${i + 1}/${slotCount}) • ${picked.author}`,
+              `"${picked.text}"`,
+              'wisdom'
+            );
+            notificationService.markReminderSentToday(activeUid, slotKey, todayIST);
+            break;
+          }
         }
       }
 
@@ -511,6 +626,53 @@ export const App: React.FC = () => {
             );
           }
           notificationService.markReminderSentToday(activeUid, 'incomplete_tasks', todayIST);
+        }
+      }
+
+      // 3b. Habit deadline reminders (when a habit's dueTime is reached)
+      for (const h of snap.habits) {
+        if (h.isCompleted || !h.dueTime) continue;
+        const dueMins = parseTimeToMinutes(h.dueTime);
+        if (dueMins === null) continue;
+        const dueKey = `habit_due_${h.id}`;
+        if (
+          nowMinutes >= dueMins &&
+          nowMinutes < dueMins + 120 &&
+          !notificationService.wasReminderSentToday(activeUid, dueKey, todayIST)
+        ) {
+          const first = user.name.split(/\s+/)[0] || 'Champ';
+          notificationService.pushReminder(
+            activeUid,
+            `Deadline Time, ${first}! ⏰`,
+            `"${h.name}" was scheduled by ${formatHHMM12Hour(h.dueTime)} — chalo abhi finish karte hain! 🔥`,
+            'reminder'
+          );
+          notificationService.markReminderSentToday(activeUid, dueKey, todayIST);
+          break;
+        }
+      }
+
+      // 3c. Calendar events scheduled for today
+      const todayEvents = notificationService
+        .getCalendarEvents(activeUid)
+        .filter((ev) => ev.dateStr === todayIST);
+      for (const ev of todayEvents) {
+        const eventMins = parseTimeToMinutes(ev.time);
+        if (eventMins === null) continue;
+        const evKey = `cal_event_${ev.id}`;
+        if (
+          nowMinutes >= eventMins &&
+          nowMinutes < eventMins + 120 &&
+          !notificationService.wasReminderSentToday(activeUid, evKey, todayIST)
+        ) {
+          const first = user.name.split(/\s+/)[0] || 'Champ';
+          notificationService.pushReminder(
+            activeUid,
+            `📅 Event Reminder (${formatHHMM12Hour(ev.time)})`,
+            `Hey ${first}! "${ev.title}" is scheduled right now — let's crush it! ✨`,
+            'reminder'
+          );
+          notificationService.markReminderSentToday(activeUid, evKey, todayIST);
         }
       }
     };
@@ -640,6 +802,12 @@ export const App: React.FC = () => {
 
     if (!wasFilled && targetGlass) {
       const filledCount = updated.filter((g) => g.isFilled).length;
+      const totalAll = updated.length + subjects.length + habits.length;
+      const doneAll =
+        filledCount +
+        subjects.filter((s) => s.isCompleted).length +
+        habits.filter((h) => h.isCompleted).length;
+      const nextRate = totalAll > 0 ? Math.round((doneAll / totalAll) * 100) : 0;
       const firstName = user?.name?.split(/\s+/)[0] || 'Champ';
       if (filledCount === updated.length) {
         fireCelebrationConfetti();
@@ -647,7 +815,9 @@ export const App: React.FC = () => {
           id: `cel_water_all_${Date.now()}`,
           emoji: '🌊',
           title: `Hydration Champion, ${firstName}!`,
-          message: `You finished all ${updated.length} glasses today! Your focus and energy are unstoppable.`,
+          message: `You finished all ${updated.length} glasses today!`,
+          buddyMessage: getBuddyPercentageMessage(nextRate, user?.name),
+          completionRate: nextRate,
           badgeText: `+${targetGlass.xp} XP • ${filledCount}/${updated.length} Glasses`,
           variant: 'water',
         });
@@ -657,7 +827,9 @@ export const App: React.FC = () => {
           id: `cel_water_${Date.now()}`,
           emoji: '💧',
           title: `Refreshing Sip, ${firstName}!`,
-          message: `Glass ${filledCount} of ${updated.length} logged — your mind and body thank you!`,
+          message: `Glass ${filledCount} of ${updated.length} logged!`,
+          buddyMessage: getBuddyPercentageMessage(nextRate, user?.name),
+          completionRate: nextRate,
           badgeText: `+${targetGlass.xp} XP`,
           variant: 'water',
         });
@@ -700,13 +872,21 @@ export const App: React.FC = () => {
     setSubjects(updated);
 
     if (newlyCompleted && prevSubject) {
+      const totalAll = hydration.length + updated.length + habits.length;
+      const doneAll =
+        hydration.filter((g) => g.isFilled).length +
+        updated.filter((s) => s.isCompleted).length +
+        habits.filter((h) => h.isCompleted).length;
+      const nextRate = totalAll > 0 ? Math.round((doneAll / totalAll) * 100) : 0;
       const firstName = user?.name?.split(/\s+/)[0] || 'Champ';
       fireCelebrationConfetti();
       setCelebration({
         id: `cel_study_${Date.now()}`,
         emoji: '📚',
         title: `Focus Target Reached, ${firstName}!`,
-        message: `You completed your ${prevSubject.name} study target. Awesome discipline!`,
+        message: `You completed your ${prevSubject.name} study target.`,
+        buddyMessage: getBuddyPercentageMessage(nextRate, user?.name),
+        completionRate: nextRate,
         badgeText: `+${prevSubject.xp} XP`,
         variant: 'study',
       });
@@ -752,10 +932,19 @@ export const App: React.FC = () => {
         throw new Error('No authenticated user found.');
       }
 
-      // 4. Attach account ownership
+      // 4. Attach account ownership & preserve local dueTime deadlines
+      const dueTimesMap: Record<string, string> = (() => {
+        try {
+          const raw = localStorage.getItem(`cozy_habit_due_times_v1_${userId}`);
+          return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+        } catch {
+          return {};
+        }
+      })();
       const accountHabits = updatedHabits.map((h) => ({
         ...h,
         userId,
+        dueTime: dueTimesMap[h.id] ?? h.dueTime,
       }));
 
       // 5. Update React state
@@ -766,13 +955,25 @@ export const App: React.FC = () => {
 
       if (newCompletionStatus) {
         const syncedHabit = accountHabits.find((h) => h.id === id) || habit;
+        const totalAll = hydration.length + subjects.length + accountHabits.length;
+        const doneAll =
+          hydration.filter((g) => g.isFilled).length +
+          subjects.filter((s) => s.isCompleted).length +
+          accountHabits.filter((h) => h.isCompleted).length;
+        const nextRate = totalAll > 0 ? Math.round((doneAll / totalAll) * 100) : 0;
         const firstName = user?.name?.split(/\s+/)[0] || 'Champ';
-        fireGoldenSparkles();
+        if (nextRate === 100) {
+          fireCelebrationConfetti();
+        } else {
+          fireGoldenSparkles();
+        }
         setCelebration({
           id: `cel_habit_${Date.now()}`,
-          emoji: syncedHabit.icon || '✨',
+          emoji: syncedHabit.icon || 'Sparkles',
           title: `Way to Go, ${firstName}!`,
-          message: `"${syncedHabit.name}" completed! Every promise you keep makes you stronger.`,
+          message: `"${syncedHabit.name}" completed!`,
+          buddyMessage: getBuddyPercentageMessage(nextRate, user?.name),
+          completionRate: nextRate,
           badgeText: `+${syncedHabit.xp} XP • ${syncedHabit.streak}d Streak`,
           variant: 'habit',
         });
@@ -812,9 +1013,22 @@ export const App: React.FC = () => {
         targetValue: item.targetValue,
       });
 
-      // 3. Attach account ownership
+      // 3. Attach account ownership & persist optional dueTime deadline
+      if (item.dueTime) {
+        try {
+          const key = `cozy_habit_due_times_v1_${userId}`;
+          const raw = localStorage.getItem(key);
+          const map: Record<string, string> = raw ? JSON.parse(raw) : {};
+          map[cloudHabit.id] = item.dueTime;
+          localStorage.setItem(key, JSON.stringify(map));
+        } catch {
+          // Non-fatal
+        }
+      }
+
       const accountHabit = {
         ...cloudHabit,
+        dueTime: item.dueTime,
         userId,
       };
 
@@ -1833,6 +2047,7 @@ export const App: React.FC = () => {
 
         {currentTab === 'journey' && (
           <JourneyPage
+            userId={authSession?.id}
             challenge={challenge}
             rewards={rewards}
             habits={habits}

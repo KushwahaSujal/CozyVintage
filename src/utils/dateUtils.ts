@@ -19,6 +19,54 @@ export function getTodayISTDate(): string {
 }
 
 /**
+ * Returns current minutes since midnight (0..1439) in Asia/Kolkata.
+ */
+export function getNowISTMinutes(): number {
+  const hhmm = new Intl.DateTimeFormat('en-GB', {
+    timeZone: IST_TIMEZONE,
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(new Date());
+  const [h, m] = hhmm.split(':').map(Number);
+  return (h || 0) * 60 + (m || 0);
+}
+
+/**
+ * Parses "HH:MM" (24h) or "H:MM AM/PM" into minutes since midnight, or null.
+ */
+export function parseTimeToMinutes(timeStr: string): number | null {
+  const m24 = /^(\d{1,2}):(\d{2})$/.exec(timeStr.trim());
+  if (m24) {
+    const h = Number(m24[1]);
+    const m = Number(m24[2]);
+    if (h >= 0 && h <= 23 && m >= 0 && m <= 59) return h * 60 + m;
+    return null;
+  }
+  const m12 = /^(\d{1,2}):(\d{2})\s*(AM|PM)$/i.exec(timeStr.trim());
+  if (!m12) return null;
+  let hours = Number(m12[1]);
+  const mins = Number(m12[2]);
+  const meridiem = m12[3].toUpperCase();
+  if (meridiem === 'PM' && hours < 12) hours += 12;
+  if (meridiem === 'AM' && hours === 12) hours = 0;
+  return hours * 60 + mins;
+}
+
+/**
+ * Formats "HH:MM" (24h) as "h:mm AM/PM".
+ */
+export function formatHHMM12Hour(timeStr: string): string {
+  const mins = parseTimeToMinutes(timeStr);
+  if (mins === null) return timeStr;
+  const h24 = Math.floor(mins / 60);
+  const m = mins % 60;
+  const period = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h12}:${String(m).padStart(2, '0')} ${period}`;
+}
+
+/**
  * Strictly parses a YYYY-MM-DD string into calendar parts, or null if invalid.
  */
 export function parseYYYYMMDD(dateStr: string): ParsedDate | null {

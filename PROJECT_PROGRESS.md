@@ -13,6 +13,13 @@
   * **Phase 4**: Milestones & Achievements (`App.tsx` offline-safe reward persistence + default reward preservation, `JourneyPage.tsx` Vault summary & Next-Rank progress bar).
   * **Phase 5**: Focus Mode & AI Discipline Coach (`StudyRoom.tsx` drift-free timer, `AICompanionPage.tsx` offline settings + markdown formatting, `aiService.ts` Gemini 2.5 defaults).
   * **Phase 6**: Performance, Security & Launch Testing (`vercel.json` security headers, dead-code/test-file cleanup, `npx tsc --noEmit` + `npm run build` PWA verification, end-to-end smoke check passed).
+  * **Post-Launch Buddy & Consistency Upgrades (Completed)**:
+    1. **1,000 Personal Quotes + Daily 10-Quote Non-Repeating Rotation** (`src/data/personalQuotes.json`, `src/utils/quoteUtils.ts`).
+    2. **Device Notifications + Master ON/OFF Toggle** (`notificationService.ts`, `ProfilePage.tsx`, `App.tsx`) with 10-quote daily drip (`waking` / `24h`).
+    3. **Daily Midnight (`Asia/Kolkata`) Auto-Reset** for hydration, study subjects, claimed today XP, and habits.
+    4. **Habit Deadlines (`dueTime`)** with overdue indicators and deadline notifications (`DailyHabitsList.tsx`, `App.tsx`).
+    5. **Expressive Avocado Buddy** (`CozyMascot.tsx`, `HomePage.tsx`) — larger, right-aligned, reacting live with laughing/happy/sad/angry/thirsty expressions.
+    6. **Percentage-Based Hinglish Buddy Celebration Card** (`CelebrationCard.tsx`) & **Calendar Events Scheduler** (`JourneyPage.tsx`, `App.tsx`).
 
 ---
 

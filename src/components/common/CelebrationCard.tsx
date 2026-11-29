@@ -31,8 +31,36 @@ export interface CelebrationPayload {
   emoji: string;
   title: string;
   message: string;
+  buddyMessage?: string;
+  completionRate?: number;
   badgeText?: string;
   variant?: 'water' | 'habit' | 'study' | 'achievement';
+}
+
+export function getBuddyPercentageMessage(
+  completionRate: number,
+  userName?: string
+): string {
+  const first = userName?.trim().split(/\s+/)[0] || 'Boss';
+  if (completionRate >= 100) {
+    return `100% COMPLETE!! ${first}, aaj toh aapne aag laga di! Pure champion energy! 🏆🎉`;
+  }
+  if (completionRate >= 91) {
+    return `LEGEND MODE ON! ${completionRate}% ho gaya — 100% bas ek kadam door hai, finish strong yaar! 👑`;
+  }
+  if (completionRate >= 76) {
+    return `Solid consistency, ${first}! ${completionRate}% done — bas thoda sa push aur, aaj record banega! 💪✨`;
+  }
+  if (completionRate >= 51) {
+    return `Kamaal kar diya yaar! ${completionRate}% — aadhe se zyada maidan jeet liya, keep pushing! 🚀`;
+  }
+  if (completionRate >= 31) {
+    return `Halfway ke paas pahunch gaye ${first}! ${completionRate}% done — ab rukna mat! 🔥`;
+  }
+  if (completionRate >= 16) {
+    return `Arre wah ${first}! ${completionRate}% complete — badhiya pace pakad li hai, ek aur phod do! ⚡`;
+  }
+  return `Shuruat zabardast hai, ${first}! ${completionRate}% done — bas aise hi lage raho, momentum ban raha hai! 🌱`;
 }
 
 interface CelebrationCardProps {
@@ -94,9 +122,37 @@ export const CelebrationCard: React.FC<CelebrationCardProps> = ({
           {celebration.title}
         </h3>
 
-        <p className="text-xs text-cozy-brown dark:text-darkSurface-textMuted mt-1.5 leading-relaxed">
-          {celebration.message}
-        </p>
+        {celebration.buddyMessage ? (
+          <>
+            <p className="mt-2 text-sm font-serif font-semibold text-cozy-forestDark dark:text-cozy-ivory leading-relaxed bg-cozy-parchment/85 dark:bg-darkSurface-bg/85 border border-cozy-gold/35 rounded-2xl px-3.5 py-2.5 shadow-xs">
+              "{celebration.buddyMessage}"
+            </p>
+            <p className="text-[11px] text-cozy-brown dark:text-darkSurface-textMuted mt-2">
+              {celebration.message}
+            </p>
+          </>
+        ) : (
+          <p className="text-xs text-cozy-brown dark:text-darkSurface-textMuted mt-1.5 leading-relaxed">
+            {celebration.message}
+          </p>
+        )}
+
+        {typeof celebration.completionRate === 'number' && (
+          <div className="mt-2.5 text-left">
+            <div className="flex items-center justify-between text-[10px] font-semibold text-cozy-brown dark:text-darkSurface-textMuted mb-1">
+              <span>Today's Progress</span>
+              <span className="text-cozy-forest dark:text-cozy-softGold font-bold">
+                {celebration.completionRate}%
+              </span>
+            </div>
+            <div className="w-full h-1.5 bg-cozy-parchmentDark/60 dark:bg-darkSurface-border rounded-full overflow-hidden">
+              <div
+                className="h-full bg-cozy-forest dark:bg-cozy-softGold rounded-full transition-all duration-500"
+                style={{ width: `${Math.min(100, Math.max(0, celebration.completionRate))}%` }}
+              />
+            </div>
+          </div>
+        )}
 
         {celebration.badgeText && (
           <div className="mt-3 inline-flex items-center gap-1 px-3 py-1 rounded-full bg-cozy-forest text-white text-[11px] font-serif font-bold shadow-xs">

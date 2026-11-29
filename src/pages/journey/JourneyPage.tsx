@@ -11,21 +11,31 @@ import {
   ShieldAlert,
   ChevronRight,
   ArrowLeft,
+  Trash2,
 } from 'lucide-react';
 import { sounds } from '../../services/audio/soundEffects';
 import { haptic } from '../../services/haptic/hapticFeedback';
 import { fireCelebrationConfetti, fireGoldenSparkles } from '../../utils/confetti';
 import { RANKS } from '../../services/database/db';
 import { getHabitLogsInRange } from '../../services/supabase/habitService';
+import { notificationService } from '../../services/notification/notificationService';
 import {
   addDaysToDateString,
+  formatHHMM12Hour,
   formatShortDate,
   getTodayISTDate,
   isHabitScheduledOnDate,
 } from '../../utils/dateUtils';
-import type { ChallengeCommitment, RewardVaultItem, RankInfo, HabitItem } from '../../types';
+import type {
+  ChallengeCommitment,
+  RewardVaultItem,
+  RankInfo,
+  HabitItem,
+  CalendarEvent,
+} from '../../types';
 
 interface JourneyPageProps {
+  userId?: string;
   challenge: ChallengeCommitment;
   rewards: RewardVaultItem[];
   habits?: HabitItem[];
@@ -38,6 +48,7 @@ interface JourneyPageProps {
 }
 
 export const JourneyPage: React.FC<JourneyPageProps> = ({
+  userId,
   challenge,
   rewards,
   habits = [],
@@ -59,6 +70,42 @@ export const JourneyPage: React.FC<JourneyPageProps> = ({
   const [selectedPhase, setSelectedPhase] = useState<number>(() =>
     Math.floor(Math.max(0, challenge.currentDay - 1) / 30)
   );
+  const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[]>(() =>
+    notificationService.getCalendarEvents(userId)
+  );
+  const [newEventTitle, setNewEventTitle] = useState<string>('');
+  const [newEventTime, setNewEventTime] = useState<string>('09:00');
+
+  useEffect(() => {
+    setCalendarEvents(notificationService.getCalendarEvents(userId));
+  }, [userId]);
+
+  const handleAddCalendarEvent = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newEventTitle.trim() || !selectedDayInfo || !userId) return;
+    sounds.playClick();
+    haptic.light();
+    const ev: CalendarEvent = {
+      id: `ev_${Date.now()}`,
+      userId,
+      dateStr: selectedDayInfo.dateStr,
+      title: newEventTitle.trim(),
+      time: newEventTime || '09:00',
+      createdAt: new Date().toISOString(),
+    };
+    const next = [...calendarEvents, ev];
+    setCalendarEvents(next);
+    notificationService.saveCalendarEvents(userId, next);
+    setNewEventTitle('');
+  };
+
+  const handleDeleteCalendarEvent = (eventId: string) => {
+    if (!userId) return;
+    sounds.playClick();
+    const next = calendarEvents.filter((ev) => ev.id !== eventId);
+    setCalendarEvents(next);
+    notificationService.saveCalendarEvents(userId, next);
+  };
 
   const todayDate = getTodayISTDate();
   const totalPhases = Math.max(1, Math.ceil(challenge.durationDays / 30));
@@ -591,6 +638,7 @@ export const JourneyPage: React.FC<JourneyPageProps> = ({
             <div className="grid grid-cols-5 sm:grid-cols-6 gap-2">
               {visibleDays.map((day) => {
                 const isSelected = selectedDay === day.dayNum;
+                const hasEvents = calendarEvents.some((ev) => ev.dateStr === day.dateStr);
 
                 const statusClass =
                   day.status === 'completed'
@@ -611,10 +659,16 @@ export const JourneyPage: React.FC<JourneyPageProps> = ({
                       sounds.playClick();
                       setSelectedDay(day.dayNum);
                     }}
-                    className={`h-13 py-1.5 rounded-xl flex flex-col items-center justify-center border text-xs font-medium transition-all ${statusClass} ${
+                    className={`relative h-13 py-1.5 rounded-xl flex flex-col items-center justify-center border text-xs font-medium transition-all ${statusClass} ${
                       day.isToday ? 'ring-2 ring-cozy-gold font-bold shadow-sm' : ''
                     } ${isSelected ? 'ring-2 ring-cozy-forestDark dark:ring-cozy-ivory scale-[1.03]' : ''}`}
                   >
+                    {hasEvents && (
+                      <span
+                        title="Has scheduled event"
+                        className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-sky-400 ring-1 ring-white"
+                      />
+                    )}
                     <span className="text-[11px] leading-tight">D{day.dayNum}</span>
                     <span className="text-[9px] opacity-85 leading-tight">{day.shortDate}</span>
                     <span className="text-[9px] leading-tight mt-0.5">
@@ -633,42 +687,107 @@ export const JourneyPage: React.FC<JourneyPageProps> = ({
               })}
             </div>
 
-            {/* Selected Day Detail Card */}
+            {/* Selected Day Detail Card + Event Scheduler */}
             {selectedDayInfo && (
-              <div className="mt-2 pt-3 border-t border-cozy-gold/20 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs">
-                <div>
-                  <div className="font-serif font-bold text-cozy-forestDark dark:text-cozy-ivory">
-                    Day {selectedDayInfo.dayNum} • {selectedDayInfo.shortDate} ({selectedDayInfo.dateStr})
-                    {selectedDayInfo.isToday && (
-                      <span className="ml-2 text-[10px] bg-cozy-gold text-white px-2 py-0.5 rounded-full">
-                        Today
-                      </span>
-                    )}
+              <div className="mt-2 pt-3 border-t border-cozy-gold/20 space-y-3 text-xs">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                  <div>
+                    <div className="font-serif font-bold text-cozy-forestDark dark:text-cozy-ivory">
+                      Day {selectedDayInfo.dayNum} • {selectedDayInfo.shortDate} ({selectedDayInfo.dateStr})
+                      {selectedDayInfo.isToday && (
+                        <span className="ml-2 text-[10px] bg-cozy-gold text-white px-2 py-0.5 rounded-full">
+                          Today
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-cozy-brown dark:text-darkSurface-textMuted mt-0.5">
+                      {selectedDayInfo.status === 'upcoming'
+                        ? 'Scheduled ahead — stay consistent!'
+                        : selectedDayInfo.scheduledCount > 0
+                        ? `${selectedDayInfo.completedCount} of ${selectedDayInfo.scheduledCount} scheduled habit(s) completed.`
+                        : `${selectedDayInfo.completedCount} habit(s) completed on this day.`}
+                    </div>
                   </div>
-                  <div className="text-[11px] text-cozy-brown dark:text-darkSurface-textMuted mt-0.5">
-                    {selectedDayInfo.status === 'upcoming'
-                      ? 'Scheduled ahead — stay consistent!'
-                      : selectedDayInfo.scheduledCount > 0
-                      ? `${selectedDayInfo.completedCount} of ${selectedDayInfo.scheduledCount} scheduled habit(s) completed.`
-                      : `${selectedDayInfo.completedCount} habit(s) completed on this day.`}
-                  </div>
+
+                  {selectedDayInfo.completedIds.length > 0 && habits.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {selectedDayInfo.completedIds.map((hid) => {
+                        const matched = habits.find((h) => h.id === hid);
+                        return (
+                          <span
+                            key={hid}
+                            className="text-[10px] bg-cozy-forest/15 dark:bg-cozy-forest/30 text-cozy-forestDark dark:text-cozy-ivory px-2 py-0.5 rounded-full"
+                          >
+                            {matched ? matched.name : 'Completed Habit'}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
 
-                {selectedDayInfo.completedIds.length > 0 && habits.length > 0 && (
-                  <div className="flex flex-wrap gap-1">
-                    {selectedDayInfo.completedIds.map((hid) => {
-                      const matched = habits.find((h) => h.id === hid);
-                      return (
-                        <span
-                          key={hid}
-                          className="text-[10px] bg-cozy-forest/15 dark:bg-cozy-forest/30 text-cozy-forestDark dark:text-cozy-ivory px-2 py-0.5 rounded-full"
-                        >
-                          {matched ? `${matched.icon} ${matched.name}` : 'Completed Habit'}
-                        </span>
-                      );
-                    })}
+                {/* Date-Specific Events & Notification Scheduler */}
+                <div className="p-3 rounded-2xl bg-cozy-ivory/80 dark:bg-darkSurface-bg/70 border border-cozy-gold/25 space-y-2">
+                  <div className="font-serif font-bold text-[11px] text-cozy-forest dark:text-cozy-softGold">
+                    📅 Events & Reminders for {selectedDayInfo.shortDate}
                   </div>
-                )}
+
+                  {calendarEvents.filter((ev) => ev.dateStr === selectedDayInfo.dateStr).length > 0 && (
+                    <div className="space-y-1.5">
+                      {calendarEvents
+                        .filter((ev) => ev.dateStr === selectedDayInfo.dateStr)
+                        .map((ev) => (
+                          <div
+                            key={ev.id}
+                            className="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-white/80 dark:bg-darkSurface-card border border-cozy-gold/20"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-cozy-gold/20 text-cozy-forestDark dark:text-cozy-softGold shrink-0">
+                                {formatHHMM12Hour(ev.time)}
+                              </span>
+                              <span className="text-xs font-medium text-cozy-forestDark dark:text-cozy-ivory truncate">
+                                {ev.title}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteCalendarEvent(ev.id)}
+                              title="Remove event"
+                              className="text-cozy-brown/50 hover:text-red-500 p-1 shrink-0"
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
+                        ))}
+                    </div>
+                  )}
+
+                  {userId && (
+                    <form onSubmit={handleAddCalendarEvent} className="flex flex-wrap gap-1.5 pt-1">
+                      <input
+                        type="text"
+                        required
+                        placeholder="Event title (e.g. Mock Test / Call)"
+                        value={newEventTitle}
+                        onChange={(e) => setNewEventTitle(e.target.value)}
+                        className="flex-1 min-w-[140px] px-2.5 py-1.5 rounded-xl border border-cozy-gold/30 bg-white dark:bg-darkSurface-card text-[11px]"
+                      />
+                      <input
+                        type="time"
+                        required
+                        value={newEventTime}
+                        onChange={(e) => setNewEventTime(e.target.value)}
+                        className="px-2 py-1.5 rounded-xl border border-cozy-gold/30 bg-white dark:bg-darkSurface-card text-[11px]"
+                      />
+                      <button
+                        type="submit"
+                        className="bg-cozy-forest hover:bg-cozy-forestDark text-white px-3 py-1.5 rounded-xl text-[11px] font-serif font-bold flex items-center gap-1 cursor-pointer"
+                      >
+                        <Plus size={12} /> Add
+                      </button>
+                    </form>
+                  )}
+                </div>
               </div>
             )}
           </div>

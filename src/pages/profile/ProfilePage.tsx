@@ -119,8 +119,11 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
       if (patch.tasksReminderTime !== undefined || patch.incompleteTasksEnabled === true) {
         notificationService.clearReminderSentToday(userId, 'incomplete_tasks', todayIST);
       }
-      if (patch.quoteReminderTime !== undefined || patch.quotesEnabled === true) {
+      if (patch.quoteReminderTime !== undefined || patch.quotesEnabled === true || patch.quoteDripMode !== undefined) {
         notificationService.clearReminderSentToday(userId, 'daily_quote', todayIST);
+        for (let i = 0; i < 10; i++) {
+          notificationService.clearReminderSentToday(userId, `daily_quote_${i}`, todayIST);
+        }
       }
       notificationService.saveReminderPreferences(userId, next);
     }
@@ -675,23 +678,17 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
             </div>
           </div>
 
-          {/* Daily Quote Toggle + Time */}
-          <div className="flex items-center justify-between pt-2 border-t border-cozy-gold/15">
-            <div>
-              <div className="text-xs font-semibold text-cozy-forestDark dark:text-cozy-ivory">
-                ✨ Daily Motivational Quote
+          {/* Daily Quote Toggle + Drip Mode */}
+          <div className="pt-2 border-t border-cozy-gold/15 space-y-2">
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="text-xs font-semibold text-cozy-forestDark dark:text-cozy-ivory">
+                  ✨ 10 Daily Quotes Drip
+                </div>
+                <div className="text-[10px] text-cozy-brown dark:text-darkSurface-textMuted">
+                  Sends today's 10 quotes one by one across the day
+                </div>
               </div>
-              <div className="text-[10px] text-cozy-brown dark:text-darkSurface-textMuted">
-                Send one of today's 10 quotes to your device
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              <input
-                type="time"
-                value={reminderPrefs.quoteReminderTime}
-                onChange={(e) => updateReminderPrefs({ quoteReminderTime: e.target.value })}
-                className="text-[11px] px-2 py-1 rounded-lg border border-cozy-gold/30 bg-white dark:bg-darkSurface-bg text-cozy-forestDark dark:text-cozy-ivory"
-              />
               <button
                 type="button"
                 onClick={() => updateReminderPrefs({ quotesEnabled: !reminderPrefs.quotesEnabled })}
@@ -704,6 +701,32 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                 {reminderPrefs.quotesEnabled ? 'ON' : 'OFF'}
               </button>
             </div>
+
+            {reminderPrefs.quotesEnabled && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pl-1">
+                <select
+                  value={reminderPrefs.quoteDripMode}
+                  onChange={(e) =>
+                    updateReminderPrefs({
+                      quoteDripMode: e.target.value as 'waking' | '24h',
+                    })
+                  }
+                  className="text-[11px] px-2.5 py-1 rounded-lg border border-cozy-gold/30 bg-white dark:bg-darkSurface-bg text-cozy-forestDark dark:text-cozy-ivory"
+                >
+                  <option value="waking">Waking Hours (7 AM – 10 PM • ~100m)</option>
+                  <option value="24h">Full 24 Hours (Every 2h 24m)</option>
+                </select>
+                {reminderPrefs.quoteDripMode === '24h' && (
+                  <input
+                    type="time"
+                    value={reminderPrefs.quoteReminderTime}
+                    onChange={(e) => updateReminderPrefs({ quoteReminderTime: e.target.value })}
+                    title="Start time for 24h cycle"
+                    className="text-[11px] px-2 py-1 rounded-lg border border-cozy-gold/30 bg-white dark:bg-darkSurface-bg text-cozy-forestDark dark:text-cozy-ivory"
+                  />
+                )}
+              </div>
+            )}
           </div>
         </div>
         )}

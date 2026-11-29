@@ -5,6 +5,7 @@ import { HydrationGarden } from '../../features/hydration/HydrationGarden';
 import { StudyRoom } from '../../features/study/StudyRoom';
 import { DailyHabitsList } from '../../features/habits/DailyHabitsList';
 import { QuotePlayer } from '../../features/quotes/QuotePlayer';
+import { getNowISTMinutes, parseTimeToMinutes } from '../../utils/dateUtils';
 import { sounds } from '../../services/audio/soundEffects';
 import { haptic } from '../../services/haptic/hapticFeedback';
 import { Sparkles, Bell, Calendar, Flame, Trophy } from 'lucide-react';
@@ -90,16 +91,47 @@ export const HomePage: React.FC<HomePageProps> = ({
   const completedTasks = totalHydrationFilled + totalSubjectsCompleted + totalHabitsCompleted;
   const completionRate = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
 
-  // Determine Mascot mood adaptively
+  // Determine Avocado Buddy mood adaptively from live hydration & habit deadlines
+  const nowMinutes = getNowISTMinutes();
+  const overdueHabits = habits.filter((h) => {
+    if (h.isCompleted || !h.dueTime) return false;
+    const dueMins = parseTimeToMinutes(h.dueTime);
+    return dueMins !== null && nowMinutes > dueMins;
+  });
+  const overdueWater = hydration.some((g) => {
+    if (g.isFilled) return false;
+    const glassMins = parseTimeToMinutes(g.time);
+    return glassMins !== null && nowMinutes >= glassMins + 30 && nowMinutes < glassMins + 150;
+  });
+
   const getMascotMood = (): MascotMood => {
     if (completionRate === 100) return 'celebrating';
-    if (pendingXp > 50) return 'proud';
-    if (totalHydrationFilled < 2 && new Date().getHours() > 14) return 'thirsty';
-    if (totalSubjectsCompleted === 0 && new Date().getHours() > 18) return 'disappointed';
-    if (streak >= 7) return 'heroic';
+    if (overdueHabits.length >= 2) return 'angry';
+    if (overdueHabits.length === 1) return 'sad';
+    if (completionRate >= 70) return 'proud';
+    if (completionRate >= 35 || totalHabitsCompleted > 0 || totalSubjectsCompleted > 0) return 'happy';
+    if (overdueWater && totalHydrationFilled < hydration.length) return 'thirsty';
+    if (totalHydrationFilled > 0) return 'motivated';
     if (new Date().getHours() >= 23) return 'sleepy';
     return 'warm_smile';
   };
+
+  const buddyPepTalks = [
+    `Hey ${user.name.split(/\s+/)[0] || 'Boss'}! Main hoon tera Avocado Buddy — aaj 100% phodte hain! 🥑`,
+    overdueHabits.length > 0
+      ? `"${overdueHabits[0].name}" pending hai boss! Chalo abhi 10 mins dete hain! ⏰`
+      : totalHydrationFilled < hydration.length
+      ? `Abhi ${hydration.length - totalHydrationFilled} glass paani baaki hai — ek sip le lo! 💧`
+      : 'Hydration aur habits dono on track hain! Proud of you yaar! 🌟',
+    streak >= 3
+      ? `${streak} days streak chal raha hai — bilkul rukna mat! 🔥`
+      : 'Chhote steps hi bade results banate hain. Ek aur task complete karein! 🚀',
+  ];
+
+  const customBuddyDialogue =
+    mascotClickCount > 0
+      ? buddyPepTalks[(mascotClickCount - 1) % buddyPepTalks.length]
+      : undefined;
 
   const handleMascotClick = () => {
     sounds.playClick();
@@ -147,13 +179,35 @@ export const HomePage: React.FC<HomePageProps> = ({
         </button>
       </div>
 
-      {/* 2. Interactive Mascot Display */}
-      <div className="flex justify-center my-1">
+      {/* 2. Avocado Buddy (Larger & Right-Aligned beside Buddy Status) */}
+      <div className="bg-cozy-parchment/55 dark:bg-darkSurface-card/70 border border-cozy-gold/30 rounded-3xl p-4 shadow-cozy flex items-center justify-between gap-3">
+        <div className="flex-1 min-w-0 space-y-1.5">
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-cozy-forest/10 dark:bg-cozy-sage/20 text-[10px] font-bold text-cozy-forest dark:text-cozy-sageLight uppercase tracking-wider">
+            🥑 Avocado Buddy
+          </div>
+          <div className="font-serif font-bold text-sm text-cozy-forestDark dark:text-cozy-ivory">
+            {completionRate === 100
+              ? '100% Day Complete! 🎉'
+              : overdueHabits.length > 0
+              ? `${overdueHabits.length} Deadline Missed`
+              : completedTasks > 0
+              ? `${completedTasks}/${totalTasks} Tasks Done (${completionRate}%)`
+              : overdueWater
+              ? 'Time for a Water Sip! 💧'
+              : 'Ready to Start Today!'}
+          </div>
+          <p className="text-[11px] text-cozy-brown dark:text-darkSurface-textMuted leading-snug">
+            Main hamesha tere saath hoon yaar — har kadam, har din, bas aage badhte reh! 💚
+          </p>
+        </div>
+
         <CozyMascot
           mood={getMascotMood()}
-          size="md"
+          size="lg"
           showDialogue={true}
+          customDialogue={customBuddyDialogue}
           onClick={handleMascotClick}
+          className="shrink-0"
         />
       </div>
 
